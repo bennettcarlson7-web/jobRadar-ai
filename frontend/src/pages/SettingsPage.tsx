@@ -23,9 +23,9 @@ export function SettingsPage() {
           <Card title="System">
             <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
               <dt className="text-slate-500">Mode</dt><dd>{h.mode.env} · {h.mode.auth_mode} auth</dd>
-              <dt className="text-slate-500">Network</dt><dd>{h.mode.local_only ? `local only (${h.mode.bind})` : h.mode.bind}</dd>
+              <dt className="text-slate-500">Network</dt><dd>{h.mode.platform === "vercel" ? "Vercel" : h.mode.local_only ? `local only (${h.mode.bind})` : h.mode.bind}</dd>
               <dt className="text-slate-500">Database</dt><dd>{h.mode.database}</dd>
-              <dt className="text-slate-500">Scheduler</dt><dd>{h.mode.scheduler_in_api ? "in API process" : "separate worker"}</dd>
+              <dt className="text-slate-500">Scheduler</dt><dd>{h.mode.platform === "vercel" ? "Vercel Cron" : h.mode.scheduler_in_api ? "in API process" : "separate worker"}</dd>
               <dt className="text-slate-500">Open jobs</dt><dd>{h.postings.open}</dd>
               <dt className="text-slate-500">Analysis</dt><dd>{h.postings.pending_analysis} pending · {h.postings.analysis_failed} failed</dd>
             </dl>

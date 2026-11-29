@@ -102,6 +102,53 @@ docker compose exec api python -m app.cli create-user you@example.com --admin
 
 The API publishes on `127.0.0.1:8000` only. Put a TLS-terminating reverse proxy (Caddy, nginx) in front, and disable proxy buffering for `/api/stream` (SSE). Back up the Postgres volume and the `appdata` volume, which holds original resume files.
 
+## Deploying on Vercel
+
+The whole app (UI and API) runs as one Vercel project. It runs the FastAPI app (`asgi.py` at the repository root) on Vercel's Python runtime, and that app also serves the built UI. Vercel has no long-running processes, so a few things work differently from a self-hosted server:
+
+| Self-hosted | On Vercel |
+|---|---|
+| APScheduler polls sources every minute | Vercel Cron calls `/api/cron/collect` (collect, match, send alerts), `/api/cron/maintenance` (priorities, digests) and `/api/cron/retention`. On the free plan each runs **once a day**. **Watchlist → Check all now** polls every source on demand. |
+| SQLite or Postgres | Postgres only (Neon, from the Vercel Marketplace) |
+| Resume files in `backend/data/` | A **private** Vercel Blob store. Files are only reachable through the logged-in API, never by public URL. |
+| Live feed over Server-Sent Events | The UI polls `/api/events` every 20 seconds while the tab is visible |
+| Uploads up to 5 MB | Uploads up to 4 MB (Vercel rejects request bodies over 4.5 MB) |
+
+The app refuses to start on Vercel without password login, a Postgres database and a Blob store.
+
+**Plans.** `vercel.json` is set up for the free **Hobby** plan. Hobby only allows cron jobs that run once a day (Vercel rejects a deployment that schedules them more often), and a job may fire at any point within its hour. So collection runs daily at about 12:00 UTC, maintenance at 13:00 and cleanup at 03:30. In between, use **Check all now** on the Watchlist, or **Run now** for one employer; both also send the resulting alerts. Neon and Blob have free tiers too. Hobby is for personal, non-commercial use.
+
+**After upgrading to Pro**, restore near-real-time collection by changing the two schedules in `vercel.json`, then commit and push:
+```json
+{ "path": "/api/cron/collect", "schedule": "*/5 * * * *" },
+{ "path": "/api/cron/maintenance", "schedule": "*/15 * * * *" },
+```
+
+1. **Import the repository.** In Vercel, choose Add New → Project, pick this GitHub repository and leave the root directory as the repository root. `vercel.json` sets the framework (FastAPI), the UI build, the function time limit (300 s) and the cron jobs.
+2. **Add storage** (project → Storage):
+   * **Neon Postgres.** It adds `DATABASE_URL` (pooled), which the app uses automatically, and `DATABASE_URL_UNPOOLED`.
+   * **Blob**, with access set to **Private**. It adds `BLOB_READ_WRITE_TOKEN`.
+3. **Add environment variables** (project → Settings → Environment Variables):
+   * `JOBRADAR_AUTH_MODE=password` (required)
+   * `CRON_SECRET`: a random string of 32 or more characters (required). Vercel sends it to the cron endpoints, and without it they stay disabled.
+   * Optional: `JOBRADAR_LLM_PROVIDER=anthropic` with `ANTHROPIC_API_KEY`, and the SMTP, Telegram or Slack settings from `.env.example`.
+4. **Create the schema and your login** from your own computer, using the *unpooled* connection string from step 2:
+   ```powershell
+   cd backend
+   .venv\Scripts\pip install -r requirements.postgres.lock
+   $env:JOBRADAR_DATABASE_URL = "<DATABASE_URL_UNPOOLED from Vercel>"
+   .venv\Scripts\alembic upgrade head
+   .venv\Scripts\python -m app.cli create-user you@example.com --admin
+   Remove-Item Env:JOBRADAR_DATABASE_URL
+   ```
+   Run `alembic upgrade head` the same way after any update that adds a migration, before or right after deploying it.
+5. **Deploy**, then sign in. Settings → System should show "Vercel" and "Vercel Cron". Add your employers under Watchlist. The first collection is a baseline, as usual.
+
+Notes:
+* Cron jobs run only on the production deployment. Preview deployments share the production database unless you enable Neon's preview branches.
+* If you change `backend/requirements.lock`, run `python scripts/gen_vercel_requirements.py` to regenerate the root `requirements.txt` that Vercel installs.
+* Self-hosting (above) remains the better fit if you want minute-level collection without a paid plan, instant SSE updates or larger uploads.
+
 ## Known limitations
 
 * **Docker and PostgreSQL were not run in this environment** (neither is installed here). The schema and migrations are portable, but verify `docker compose up` and run the test suite against Postgres before relying on it.

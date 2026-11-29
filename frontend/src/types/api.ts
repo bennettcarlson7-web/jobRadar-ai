@@ -499,6 +499,8 @@ export interface Health {
     local_only: boolean;
     scheduler_in_api: boolean;
     database: string;
+    platform?: "vercel" | "self-hosted";
+    storage?: string;
   };
   sources: { total: number; by_status: Record<string, number> };
   runs_24h: Record<string, number>;

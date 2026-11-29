@@ -1,0 +1,16 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "fastapi",
+  "buildCommand": "cd frontend && npm ci && npm run build",
+  "functions": {
+    "asgi.py": {
+      "maxDuration": 300,
+      "excludeFiles": "{backend/tests/**,backend/data/**,backend/.venv/**,frontend/node_modules/**,frontend/src/**,frontend/tests/**,fixtures/**,docs/**}"
+    }
+  },
+  "crons": [
+    { "path": "/api/cron/collect", "schedule": "0 12 * * *" },
+    { "path": "/api/cron/maintenance", "schedule": "0 13 * * *" },
+    { "path": "/api/cron/retention", "schedule": "30 3 * * *" }
+  ]
+}

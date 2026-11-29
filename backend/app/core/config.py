@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import ipaddress
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -64,6 +65,47 @@ class Settings(BaseSettings):
     max_upload_bytes: int = 5 * 1024 * 1024
     log_level: str = "INFO"
 
+    # Hosting. "local" keeps files under data_dir; "vercel_blob" stores them in a private Vercel Blob store.
+    storage_backend: Literal["local", "vercel_blob"] = "local"
+    # Shared secret for the /api/cron/* endpoints (Vercel sends it as "Authorization: Bearer <secret>").
+    cron_secret: SecretStr | None = Field(default=None, validation_alias="CRON_SECRET")
+    # Upper bounds for one cron invocation, so it finishes inside the platform's function time limit.
+    tick_max_sources: int = 40
+    tick_budget_seconds: float = 240.0
+
+    @property
+    def on_vercel(self) -> bool:
+        return bool(os.environ.get("VERCEL"))
+
+    @model_validator(mode="after")
+    def _platform_defaults(self) -> Settings:
+        """Fill hosting-specific defaults from the platform's own variables. Explicit JOBRADAR_* values win."""
+        set_ = self.model_fields_set
+        if "database_url" not in set_:
+            for name in ("DATABASE_URL", "POSTGRES_URL"):  # injected by the Neon / Postgres integrations
+                if os.environ.get(name):
+                    self.database_url = os.environ[name]
+                    break
+        self.database_url = normalize_database_url(self.database_url)
+        if not self.on_vercel:
+            return self
+        if "data_dir" not in set_:
+            self.data_dir = Path("/tmp/jobradar")  # the only writable path; scratch space, not durable
+        if "scheduler_enabled" not in set_:
+            self.scheduler_enabled = False  # Vercel Cron calls /api/cron/* instead
+        if "cookie_secure" not in set_:
+            self.cookie_secure = True
+        if "max_upload_bytes" not in set_:
+            self.max_upload_bytes = 4 * 1024 * 1024  # Vercel rejects request bodies over 4.5 MB
+        if "storage_backend" not in set_ and (os.environ.get("BLOB_READ_WRITE_TOKEN") or os.environ.get("BLOB_STORE_ID")):
+            self.storage_backend = "vercel_blob"
+        hosts = [os.environ.get(n) for n in ("VERCEL_PROJECT_PRODUCTION_URL", "VERCEL_BRANCH_URL", "VERCEL_URL")]
+        origins = [f"https://{h}" for h in hosts if h]
+        self.cors_origins = list(dict.fromkeys([*self.cors_origins, *origins]))
+        if "public_base_url" not in set_ and origins:
+            self.public_base_url = origins[0]
+        return self
+
     def is_loopback_bind(self) -> bool:
         if self.host in ("localhost",):
             return True
@@ -73,11 +115,30 @@ class Settings(BaseSettings):
             return False
 
     def validate_runtime(self) -> None:
+        if self.on_vercel:
+            problems = []
+            if self.auth_mode != "password":
+                problems.append("set JOBRADAR_AUTH_MODE=password (a public deployment needs real logins)")
+            if self.database_url.startswith("sqlite"):
+                problems.append("connect a Postgres database (DATABASE_URL); SQLite files do not persist on Vercel")
+            if self.storage_backend != "vercel_blob":
+                problems.append("connect a private Vercel Blob store (BLOB_READ_WRITE_TOKEN) for resume files")
+            if problems:
+                raise RuntimeError("JobRadar AI is not configured for Vercel: " + "; ".join(problems))
+            return
         if self.auth_mode == "local" and not self.is_loopback_bind():
             raise RuntimeError(
                 "JOBRADAR_AUTH_MODE=local is only allowed when bound to a loopback address. "
                 "Set JOBRADAR_AUTH_MODE=password before exposing the app on the network."
             )
+
+
+def normalize_database_url(url: str) -> str:
+    """Hosted Postgres providers hand out postgres:// URLs; SQLAlchemy needs the psycopg driver named."""
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix):]
+    return url
 
 
 @lru_cache

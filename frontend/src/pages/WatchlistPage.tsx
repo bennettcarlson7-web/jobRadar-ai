@@ -29,12 +29,18 @@ export function WatchlistPage() {
     mutationFn: (file: File) => api.upload<{ companies_created: number; sources_added: number; errors: { row: number; error: string }[] }>("/companies/import", file),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["companies"] }),
   });
+  const runAll = useMutation({
+    mutationFn: () => api.post<{ sources: number; failed: number; remaining: number }>("/sources/run-all"),
+    onSuccess: () => {
+      for (const key of ["companies", "jobs", "dashboard", "alerts"]) qc.invalidateQueries({ queryKey: [key] });
+    },
+  });
 
   return (
     <div className="space-y-4">
       <PageHeader
         title="Employer watchlist"
-        subtitle="Companies and the official job-board APIs or feeds JobRadar polls (default every 15 minutes)."
+        subtitle="Companies and the official job-board APIs or feeds JobRadar polls on a schedule. Check all now to poll them immediately."
         actions={
           <>
             <input
@@ -48,11 +54,23 @@ export function WatchlistPage() {
                 e.target.value = "";
               }}
             />
+            <Button onClick={() => runAll.mutate()} busy={runAll.isPending}>Check all now</Button>
             <Button onClick={() => fileRef.current?.click()} busy={bulk.isPending}>Bulk import CSV/JSON</Button>
             <Button variant="primary" onClick={() => setAdding(true)}>Add company</Button>
           </>
         }
       />
+      {(runAll.data || runAll.error) && (
+        <Card>
+          <p className="text-sm">
+            {runAll.error
+              ? `Check failed: ${(runAll.error as Error).message}`
+              : `Checked ${runAll.data!.sources} source${runAll.data!.sources === 1 ? "" : "s"}` +
+                (runAll.data!.failed ? ` (${runAll.data!.failed} failed)` : "") +
+                (runAll.data!.remaining ? `. ${runAll.data!.remaining} more still to check: run it again.` : ".")}
+          </p>
+        </Card>
+      )}
       {bulk.data && (
         <Card>
           <p className="text-sm">

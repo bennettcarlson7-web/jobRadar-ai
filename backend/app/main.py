@@ -11,7 +11,14 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
-from app.api import routes_applications, routes_candidates, routes_jobs, routes_sources, routes_system
+from app.api import (
+    routes_applications,
+    routes_candidates,
+    routes_cron,
+    routes_jobs,
+    routes_sources,
+    routes_system,
+)
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 
@@ -65,7 +72,7 @@ def create_app(*, start_scheduler: bool | None = None) -> FastAPI:
     def liveness() -> dict[str, str]:
         return {"status": "ok"}
 
-    for module in (routes_system, routes_sources, routes_jobs, routes_candidates, routes_applications):
+    for module in (routes_system, routes_sources, routes_jobs, routes_candidates, routes_applications, routes_cron):
         app.include_router(module.router, prefix="/api")
 
     if FRONTEND_DIST.exists():

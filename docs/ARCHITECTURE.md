@@ -123,3 +123,13 @@ Retention settings purge closed jobs, raw payloads and, optionally, resume files
 * Use PostgreSQL. The schema is portable, and migrations use batch mode for SQLite and run unchanged on Postgres.
 * **pgvector is not wired in yet.** Vectors are stored as JSON and compared in Python, which is fine for one person's watchlist (thousands of jobs). For large multi-user scale, add a `vector` column and an HNSW index (see the README's known limitations).
 * Run the API with `JOBRADAR_SCHEDULER_ENABLED=false` and one `python -m app.workers` process (see docker-compose.yml). Several workers are safe because of leasing.
+
+## Serverless hosting (Vercel)
+
+The same code runs on Vercel with no separate worker. `app/core/config.py` detects Vercel (`VERCEL=1`) and switches defaults:
+
+* **Scheduling.** The scheduler is off. Vercel Cron (daily on the free plan, see `vercel.json`) calls `app/api/routes_cron.py`, which runs the same ticks as the worker, bounded by `tick_max_sources` and `tick_budget_seconds` to stay inside the 300-second function limit. Leftover sources stay due, and leftover postings stay pending, for the next tick. Leasing and idempotency make overlapping or duplicated cron calls harmless. The cron endpoints require `Authorization: Bearer $CRON_SECRET` and are disabled without it. `POST /api/sources/run-all` (Watchlist → Check all now, admin login) runs the same bounded collection on demand.
+* **Files.** `app/core/storage.py` stores original resumes in a private Vercel Blob store (`blob:` references in `resume_documents.storage_path`) and serves them only through the authenticated API. Demo board state lives in `app_settings`.
+* **Database.** Postgres via `DATABASE_URL`. Pools are small, and psycopg prepared statements are disabled so Neon's PgBouncer endpoint works.
+* **Live updates.** `GET /api/events` tells the UI which transport to use (`sse` when self-hosted, `poll` on Vercel) and serves polled events from the same `feed_events` table.
+* **Safety.** Startup fails unless password auth, Postgres and Blob storage are configured.

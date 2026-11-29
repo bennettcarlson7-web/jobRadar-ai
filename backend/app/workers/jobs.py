@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from datetime import timedelta
-from pathlib import Path
 
 from sqlalchemy import delete, exists, select, update
 
 from app.ai.providers import prune_cache
-from app.collectors.runner import collect_sources
+from app.collectors.runner import collect_sources, due_source_ids
+from app.core import storage
 from app.core.events import prune_events
 from app.core.timeutil import utcnow
 from app.db import session_factory, session_scope
@@ -22,21 +23,29 @@ from app.services.settings import get_setting
 logger = logging.getLogger("jobradar.worker")
 
 
-def collection_tick(source_ids: list[int] | None = None, force: bool = False) -> dict[str, object]:
+def collection_tick(source_ids: list[int] | None = None, force: bool = False, *,
+                    max_sources: int | None = None, deadline: float | None = None) -> dict[str, object]:
+    """Poll due sources, then match. `max_sources` and `deadline` (a time.monotonic() value) bound one
+    invocation for serverless hosting; sources left over stay due and are picked up by the next tick."""
     try:
-        results = asyncio.run(collect_sources(source_ids, force=force))
+        if source_ids is None and max_sources is not None:
+            with session_scope() as s:
+                source_ids = due_source_ids(s, utcnow())[:max_sources]
+        results = asyncio.run(collect_sources(source_ids, force=force)) if source_ids != [] else []
     except Exception:
         logger.exception("collection tick failed")
         results = []
     out: dict[str, object] = {"sources": len(results), "failed": sum(1 for r in results if r.status == "failed")}
-    out["matching"] = matching_tick()
+    out["matching"] = matching_tick(deadline=deadline)
     return out
 
 
-def matching_tick() -> dict[str, int]:
+def matching_tick(*, deadline: float | None = None) -> dict[str, int]:
     total = {"analyzed": 0, "matched": 0, "alerts": 0, "failed": 0}
     try:
         for _ in range(20):  # drain the backlog in bounded batches
+            if deadline is not None and time.monotonic() > deadline:
+                break  # the rest stays pending for the next tick
             with session_scope() as s:
                 stats = process_pending(s, limit=100)
             for k in total:
@@ -84,7 +93,7 @@ def retention_tick() -> dict[str, int]:
                 out["raw_payloads_cleared"] = int(getattr(res, "rowcount", 0) or 0)
             if doc_days:
                 for doc in s.scalars(select(ResumeDocument).where(ResumeDocument.uploaded_at < now - timedelta(days=doc_days))):
-                    Path(doc.storage_path).unlink(missing_ok=True)
+                    storage.delete(doc.storage_path)
                     s.delete(doc)
                     out["resume_documents_deleted"] += 1
             prune_events(s)

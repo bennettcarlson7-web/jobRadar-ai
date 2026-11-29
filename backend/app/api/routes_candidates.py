@@ -21,6 +21,7 @@ from app.api.serializers import (
     version_out,
 )
 from app.candidates.resume_parse import ResumeParseError, parse_resume
+from app.core import storage
 from app.core.config import get_settings
 from app.core.security import UploadRejected, detect_upload_kind, sha256_hex
 from app.db import session_scope
@@ -143,7 +144,7 @@ def update_candidate(body: CandidatePatch, c: OwnedCandidate, db: DB) -> dict[st
 @router.delete("/candidates/{candidate_id}", status_code=204)
 def delete_candidate(c: OwnedCandidate, db: DB) -> None:
     for d in db.scalars(select(ResumeDocument).where(ResumeDocument.candidate_id == c.id)):
-        Path(d.storage_path).unlink(missing_ok=True)
+        storage.delete(d.storage_path)
     db.delete(c)
     db.commit()
 
@@ -264,6 +265,10 @@ def delete_experience(exp_id: int, c: OwnedCandidate, db: DB) -> None:
 
 # --- Resume documents ---------------------------------------------------------------------------
 
+MEDIA_TYPES = {"pdf": "application/pdf", "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+               "json": "application/json"}
+
+
 @router.post("/candidates/{candidate_id}/documents", status_code=201)
 async def upload_resume(c: OwnedCandidate, db: DB, file: Annotated[UploadFile, File()]) -> dict[str, Any]:
     settings = get_settings()
@@ -275,12 +280,10 @@ async def upload_resume(c: OwnedCandidate, db: DB, file: Annotated[UploadFile, F
     except (UploadRejected, ResumeParseError) as exc:
         raise HTTPException(422, str(exc)) from exc
     digest = sha256_hex(data)
-    folder = settings.data_dir / "resumes" / str(c.id)
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{digest}.{kind}"
-    path.write_bytes(data)  # original preserved byte-for-byte
+    # Original preserved byte-for-byte. The Blob SDK is synchronous, so it runs off the event loop.
+    ref = await run_in_threadpool(storage.save, f"resumes/{c.id}/{digest}.{kind}", data, MEDIA_TYPES.get(kind, "text/plain"))
     doc = ResumeDocument(candidate_id=c.id, filename=filename, kind=kind, sha256=digest, size_bytes=len(data),
-                         storage_path=str(path), extracted_text=text[:200_000], extraction=draft.to_dict())
+                         storage_path=ref, extracted_text=text[:200_000], extraction=draft.to_dict())
     db.add(doc)
     db.commit()
     return document_out(doc)
@@ -302,9 +305,7 @@ def _doc(db: DB, c: Candidate, doc_id: int) -> ResumeDocument:
 @router.get("/candidates/{candidate_id}/documents/{doc_id}/original")
 def download_original(doc_id: int, c: OwnedCandidate, db: DB) -> Response:
     d = _doc(db, c, doc_id)
-    media = {"pdf": "application/pdf", "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-             "json": "application/json"}.get(d.kind, "text/plain")
-    return Response(Path(d.storage_path).read_bytes(), media_type=media,
+    return Response(storage.load(d.storage_path), media_type=MEDIA_TYPES.get(d.kind, "text/plain"),
                     headers={"Content-Disposition": f'attachment; filename="{d.filename}"'})
 
 
@@ -364,7 +365,7 @@ def apply_draft(doc_id: int, body: ApplyDraftIn, c: OwnedCandidate, db: DB) -> d
 @router.delete("/candidates/{candidate_id}/documents/{doc_id}", status_code=204)
 def delete_document(doc_id: int, c: OwnedCandidate, db: DB) -> None:
     d = _doc(db, c, doc_id)
-    Path(d.storage_path).unlink(missing_ok=True)
+    storage.delete(d.storage_path)
     db.delete(d)
     db.commit()
 

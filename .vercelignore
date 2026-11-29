@@ -1,0 +1,12 @@
+backend/.venv
+backend/data
+backend/.mypy_cache
+backend/.ruff_cache
+backend/.pytest_cache
+frontend/node_modules
+frontend/dist
+frontend/test-results
+frontend/playwright-report
+.env
+backend/.env
+**/__pycache__

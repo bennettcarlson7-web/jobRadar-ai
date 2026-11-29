@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import time
 from typing import Annotated, Any
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
@@ -11,6 +12,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
+from starlette.concurrency import run_in_threadpool
 
 from app.adapters.base import SourceConfig
 from app.adapters.http import FetchError, HttpClient
@@ -22,7 +24,7 @@ from app.core.config import get_settings
 from app.core.security import UnsafeURLError, validate_public_url
 from app.core.text import normalize_company
 from app.models import CollectionRun, Company, JobSource
-from app.workers.jobs import matching_tick
+from app.workers.jobs import delivery_tick, matching_tick
 
 router = APIRouter(tags=["watchlist"])
 SOURCE_KINDS = ("greenhouse", "lever", "ashby", "rss", "manual")
@@ -276,14 +278,30 @@ async def test_source(source_id: int, db: DB, user: AdminUser) -> dict[str, Any]
                        for j in jobs[:5]]}
 
 
+@router.post("/sources/run-all")
+async def run_all_sources(db: DB, user: AdminUser) -> dict[str, Any]:
+    """Poll every enabled source now, then match and send alerts. Useful where scheduled collection is
+    infrequent (Vercel's free plan runs cron jobs once a day). Bounded like a cron tick; sources that did
+    not fit stay due and can be run again."""
+    settings = get_settings()
+    ids = list(db.scalars(select(JobSource.id).where(JobSource.enabled.is_(True), JobSource.kind != "manual")
+                          .order_by(JobSource.last_attempt_at.is_not(None), JobSource.last_attempt_at)))
+    batch = ids[:settings.tick_max_sources]
+    results = await collect_sources(batch, force=True) if batch else []
+    deadline = time.monotonic() + settings.tick_budget_seconds
+    matching = await run_in_threadpool(lambda: matching_tick(deadline=deadline))
+    delivery = await run_in_threadpool(delivery_tick)
+    return {"sources": len(results), "failed": sum(1 for r in results if r.status == "failed"),
+            "remaining": max(0, len(ids) - len(batch)), "matching": matching, "delivery": delivery}
+
+
 @router.post("/sources/{source_id}/run")
 async def run_source(source_id: int, db: DB, user: AdminUser) -> dict[str, Any]:
     if db.get(JobSource, source_id) is None:
         raise HTTPException(404, "Source not found")
     results = await collect_sources([source_id], force=True)
-    from starlette.concurrency import run_in_threadpool
-
     matching = await run_in_threadpool(matching_tick)
+    await run_in_threadpool(delivery_tick)  # send resulting alerts now rather than at the next scheduled tick
     r = results[0] if results else None
     return {"status": r.status if r else "skipped", "error": r.error if r else None,
             "stats": r.stats.__dict__ if r and r.stats else None, "matching": matching}

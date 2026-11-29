@@ -9,7 +9,6 @@ import json
 import threading
 import uuid
 from datetime import datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
@@ -17,9 +16,17 @@ from sqlalchemy.orm import Session
 
 from app.adapters.ats import normalize_ashby, normalize_greenhouse, normalize_lever
 from app.adapters.base import NormalizedJob
-from app.core.config import get_settings
 from app.core.timeutil import utcnow
-from app.models import Candidate, CandidateExperience, CandidateSkill, Company, JobSource, ResumeVersion
+from app.db import session_scope
+from app.models import (
+    AppSetting,
+    Candidate,
+    CandidateExperience,
+    CandidateSkill,
+    Company,
+    JobSource,
+    ResumeVersion,
+)
 
 DEMO_COMPANIES: list[dict[str, Any]] = [
     {"name": "Northwind Analytics (Demo)", "board": "demo-northwind", "format": "greenhouse", "priority": 3,
@@ -78,19 +85,24 @@ LIVE_TEMPLATES: list[dict[str, Any]] = [
 _lock = threading.Lock()
 
 
-def _live_path() -> Path:
-    return get_settings().data_dir / "demo_live.json"
+LIVE_STATE_KEY = "demo.live_state"  # stored in app_settings so it survives serverless instances
 
 
 def _load_live() -> dict[str, Any]:
-    p = _live_path()
-    if p.exists():
-        return json.loads(p.read_text(encoding="utf-8"))
+    with session_scope() as s:
+        row = s.get(AppSetting, LIVE_STATE_KEY)
+        if row is not None and isinstance(row.value, dict):
+            return dict(row.value)
     return {"added": [], "removed": [], "edits": {}}
 
 
 def _save_live(state: dict[str, Any]) -> None:
-    _live_path().write_text(json.dumps(state, indent=1), encoding="utf-8")
+    with session_scope() as s:
+        row = s.get(AppSetting, LIVE_STATE_KEY)
+        if row is None:
+            s.add(AppSetting(key=LIVE_STATE_KEY, value=state))
+        else:
+            row.value = json.loads(json.dumps(state))  # new object so the JSON column is marked dirty
 
 
 def _description(t: dict[str, Any], extra: str = "") -> str:

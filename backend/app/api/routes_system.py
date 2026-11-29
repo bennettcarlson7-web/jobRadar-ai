@@ -119,7 +119,8 @@ def health(db: DB, user: CurrentUser) -> dict[str, Any]:
     return {
         "time": now.isoformat(),
         "mode": {"env": s.env, "auth_mode": s.auth_mode, "bind": s.host, "local_only": s.is_loopback_bind(),
-                 "scheduler_in_api": s.scheduler_enabled, "database": s.database_url.split(":", 1)[0]},
+                 "scheduler_in_api": s.scheduler_enabled, "database": s.database_url.split(":", 1)[0],
+                 "platform": "vercel" if s.on_vercel else "self-hosted", "storage": s.storage_backend},
         "sources": {"total": len(sources), "by_status": by_status},
         "runs_24h": dict(runs),
         "postings": {"open": db.scalar(select(func.count()).select_from(JobPosting).where(JobPosting.status == "open")) or 0,
@@ -138,6 +139,31 @@ def health(db: DB, user: CurrentUser) -> dict[str, Any]:
 
 # --- Server-Sent Events -------------------------------------------------------------------------
 
+def _latest_event_id() -> int:
+    with session_scope() as s:
+        return s.scalar(select(func.max(FeedEvent.id))) or 0
+
+
+def _events_after(after: int, uid: int) -> list[dict[str, Any]]:
+    """Events visible to `uid` after the cursor. A trailing `_cursor` entry advances past invisible rows."""
+    with session_scope() as s:
+        rows = s.scalars(select(FeedEvent).where(FeedEvent.id > after).order_by(FeedEvent.id).limit(100)).all()
+        return [{"id": e.id, "type": e.type, "payload": e.payload, "at": e.at.isoformat()}
+                for e in rows if e.owner_id in (None, uid)] + ([{"id": rows[-1].id, "type": "_cursor"}] if rows else [])
+
+
+@router.get("/events")
+def poll_events(user: CurrentUser, since: int | None = None) -> dict[str, Any]:
+    """Polling alternative to /stream, and the place the UI learns which one to use. Serverless hosts
+    (Vercel) cannot hold a stream open, so there the UI polls this endpoint instead."""
+    transport = "poll" if get_settings().on_vercel else "sse"
+    if since is None:
+        return {"transport": transport, "cursor": _latest_event_id(), "events": []}
+    events = _events_after(since, user.id)
+    cursor = max([since, *(e["id"] for e in events)])
+    return {"transport": transport, "cursor": cursor, "events": [e for e in events if e["type"] != "_cursor"]}
+
+
 @router.get("/stream")
 async def stream(request: Request, user: CurrentUser, since: int | None = None) -> StreamingResponse:
     """Pushes feed events (new jobs, updated matches, alerts, source failures). Backed by the database so it
@@ -145,14 +171,10 @@ async def stream(request: Request, user: CurrentUser, since: int | None = None) 
     uid = user.id
 
     def latest_id() -> int:
-        with session_scope() as s:
-            return s.scalar(select(func.max(FeedEvent.id))) or 0
+        return _latest_event_id()
 
     def fetch(after: int) -> list[dict[str, Any]]:
-        with session_scope() as s:
-            rows = s.scalars(select(FeedEvent).where(FeedEvent.id > after).order_by(FeedEvent.id).limit(100)).all()
-            return [{"id": e.id, "type": e.type, "payload": e.payload, "at": e.at.isoformat()}
-                    for e in rows if e.owner_id in (None, uid)] + ([{"id": rows[-1].id, "type": "_cursor"}] if rows else [])
+        return _events_after(after, uid)
 
     async def gen() -> AsyncIterator[str]:
         last = since if since is not None else await run_in_threadpool(latest_id)

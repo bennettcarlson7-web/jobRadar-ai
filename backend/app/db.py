@@ -60,7 +60,14 @@ def make_engine(url: str) -> Engine:
             cur.close()
 
         return eng
-    return create_engine(url, pool_pre_ping=True, pool_size=10, max_overflow=10)
+    # prepare_threshold=None: no server-side prepared statements, which transaction-mode poolers such as
+    # PgBouncer (Neon's pooled DATABASE_URL) cannot carry across connections.
+    connect_args: dict[str, Any] = {"prepare_threshold": None} if "+psycopg" in url else {}
+    if get_settings().on_vercel:
+        # Serverless instances are many and short-lived: keep few connections and let the pooler share them.
+        return create_engine(url, pool_pre_ping=True, pool_size=2, max_overflow=3, pool_recycle=300,
+                             connect_args=connect_args)
+    return create_engine(url, pool_pre_ping=True, pool_size=10, max_overflow=10, connect_args=connect_args)
 
 
 def get_engine() -> Engine:

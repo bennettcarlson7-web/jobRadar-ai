@@ -29,6 +29,7 @@ npm run dev | npm run build | npm run typecheck | npm test | npm run test:e2e
 - All LLM calls go through `ai.providers.structured_call`, which handles budget, cache, usage and the injection guard. Send only `sanitized_profile` candidate data.
 - User-supplied URLs must go through `validate_public_url` / `HttpClient(public_only=True)`. Render only backend-sanitized HTML.
 - Demo data is synthetic, flagged `is_demo`, and shown only to demo candidates.
+- Never write durable data to the local filesystem: use `app/core/storage.py` for files and the database for state (on Vercel only `/tmp` is writable, and it is not kept).
 - Timestamps are timezone-aware UTC (`UTCDateTime` rejects naive values). Convert to the candidate's zone only for display.
 
 ## Adding a source adapter
