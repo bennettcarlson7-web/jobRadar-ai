@@ -89,6 +89,8 @@ class Settings(BaseSettings):
         self.database_url = normalize_database_url(self.database_url)
         if not self.on_vercel:
             return self
+        if "env" not in set_:
+            self.env = "production"
         if "data_dir" not in set_:
             self.data_dir = Path("/tmp/jobradar")  # the only writable path; scratch space, not durable
         if "scheduler_enabled" not in set_:
@@ -107,6 +109,8 @@ class Settings(BaseSettings):
         return self
 
     def is_loopback_bind(self) -> bool:
+        if self.on_vercel:
+            return False  # served publicly by the platform, whatever `host` says
         if self.host in ("localhost",):
             return True
         try:

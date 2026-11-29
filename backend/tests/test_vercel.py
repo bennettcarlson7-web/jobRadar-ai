@@ -28,7 +28,7 @@ def vercel_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for k, v in VERCEL_ENV.items():
         monkeypatch.setenv(k, v)
     # conftest pins these for the local test database; a real Vercel project would not set them.
-    for k in ("JOBRADAR_DATABASE_URL", "JOBRADAR_DATA_DIR", "JOBRADAR_SCHEDULER_ENABLED"):
+    for k in ("JOBRADAR_DATABASE_URL", "JOBRADAR_DATA_DIR", "JOBRADAR_SCHEDULER_ENABLED", "JOBRADAR_ENV"):
         monkeypatch.delenv(k, raising=False)
 
 
@@ -43,6 +43,7 @@ def test_vercel_defaults_come_from_platform_variables(vercel_env: None, monkeypa
     assert s.max_upload_bytes < 4_500_000  # below Vercel's request body limit
     assert "https://jobradar-ai.vercel.app" in s.cors_origins and "https://jobradar-ai-abc123.vercel.app" in s.cors_origins
     assert s.public_base_url == "https://jobradar-ai.vercel.app"
+    assert s.env == "production" and not s.is_loopback_bind()
     s.validate_runtime()  # fully configured: no error
 
 
