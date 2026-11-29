@@ -20,3 +20,7 @@ frontend/test-results/
 frontend/playwright-report/
 # Vercel
 .vercel/
+
+.vercel
+.env*
+!.env.example
