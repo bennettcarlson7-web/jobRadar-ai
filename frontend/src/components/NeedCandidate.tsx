@@ -1,0 +1,30 @@
+import { Link } from "react-router";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { api } from "../services/api";
+import { Button, Empty, InlineError } from "./ui";
+
+/** Shown when no candidate profile exists yet. Offers profile creation or synthetic demo data. */
+export function NeedCandidate() {
+  const qc = useQueryClient();
+  const seed = useMutation({
+    mutationFn: () => api.post("/demo/seed"),
+    onSuccess: () => qc.invalidateQueries(),
+  });
+  return (
+    <Empty title="No candidate profile yet">
+      <p>Create a profile to start matching jobs, or load clearly labelled synthetic demo data to explore.</p>
+      <div className="mt-3 flex justify-center gap-2">
+        <Link
+          to="/candidates"
+          className="focus-ring rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-700"
+        >
+          Create profile
+        </Link>
+        <Button onClick={() => seed.mutate()} busy={seed.isPending}>
+          Load synthetic demo
+        </Button>
+      </div>
+      <InlineError error={seed.error} />
+    </Empty>
+  );
+}

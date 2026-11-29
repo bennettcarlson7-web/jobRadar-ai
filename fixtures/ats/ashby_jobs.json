@@ -1,0 +1,27 @@
+{
+  "apiVersion": "1",
+  "jobs": [
+    {
+      "id": "2f5b1a7e-6b0c-4f7e-9d3e-1f2a3b4c5d6e",
+      "title": "Machine Learning Engineer",
+      "department": "Engineering",
+      "team": "Applied AI",
+      "employmentType": "FullTime",
+      "location": "Remote",
+      "secondaryLocations": [{"location": "Toronto, Canada"}],
+      "publishedAt": "2026-11-28T08:15:00.000+00:00",
+      "isListed": true,
+      "isRemote": true,
+      "workplaceType": "Remote",
+      "jobUrl": "https://jobs.ashbyhq.com/examplefixture/2f5b1a7e-6b0c-4f7e-9d3e-1f2a3b4c5d6e",
+      "applyUrl": "https://jobs.ashbyhq.com/examplefixture/2f5b1a7e-6b0c-4f7e-9d3e-1f2a3b4c5d6e/application",
+      "descriptionHtml": "<h3>What you'll need</h3><ul><li>Python and PyTorch</li><li>Experience shipping LLM features</li></ul><p>Remote within UTC-5 to UTC+1.</p>",
+      "descriptionPlain": "What you'll need\n- Python and PyTorch\n- Experience shipping LLM features\nRemote within UTC-5 to UTC+1.",
+      "compensation": {
+        "compensationTierSummary": "$150K – $190K • Offers Equity",
+        "summaryComponents": [{"compensationType": "Salary", "interval": "1 YEAR", "currencyCode": "USD", "minValue": 150000, "maxValue": 190000}]
+      }
+    },
+    {"id": "hidden-1", "title": "Unlisted role", "isListed": false, "jobUrl": "https://jobs.ashbyhq.com/x/hidden-1"}
+  ]
+}

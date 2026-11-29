@@ -1,0 +1,163 @@
+"""ORM -> JSON shapes shared by the API routers."""
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from app.models import (
+    Alert,
+    Application,
+    ApplicationMaterial,
+    Candidate,
+    CandidateExperience,
+    CandidateSkill,
+    Company,
+    JobMatch,
+    JobPosting,
+    JobSource,
+    NotificationDelivery,
+    ResumeDocument,
+    ResumeVersion,
+)
+
+
+def iso(dt: datetime | None) -> str | None:
+    return dt.isoformat() if dt else None
+
+
+def source_out(s: JobSource) -> dict[str, Any]:
+    return {"id": s.id, "company_id": s.company_id, "company_name": s.company.name if s.company else None,
+            "kind": s.kind, "board_token": s.board_token, "feed_url": s.feed_url, "region": s.region,
+            "enabled": s.enabled, "poll_minutes": s.poll_minutes, "status": s.status if s.enabled else "disabled",
+            "baseline_completed_at": iso(s.baseline_completed_at), "last_attempt_at": iso(s.last_attempt_at),
+            "last_success_at": iso(s.last_success_at), "last_error": s.last_error,
+            "consecutive_failures": s.consecutive_failures, "next_poll_at": iso(s.next_poll_at)}
+
+
+def company_out(c: Company) -> dict[str, Any]:
+    return {"id": c.id, "name": c.name, "website": c.website, "careers_url": c.careers_url, "industry": c.industry,
+            "headquarters": c.headquarters, "priority": c.priority, "notes": c.notes, "is_demo": c.is_demo,
+            "sources": [source_out(s) for s in c.sources],
+            "last_successful_scan": iso(max((s.last_success_at for s in c.sources if s.last_success_at), default=None))}
+
+
+def posting_out(p: JobPosting, *, full: bool = False) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "id": p.id, "title": p.title, "company": {"id": p.company_id, "name": p.company.name, "priority": p.company.priority},
+        "source_kind": p.source.kind if p.source else None, "location": p.location_text,
+        "workplace_type": p.workplace_type, "employment_type": p.employment_type, "department": p.department,
+        "apply_url": p.apply_url, "status": p.status, "is_demo": p.is_demo,
+        "salary": {"min": p.salary_min, "max": p.salary_max, "currency": p.salary_currency,
+                   "interval": p.salary_interval, "text": p.salary_text},
+        "freshness": {
+            "discovery_class": p.discovery_class, "published_at": iso(p.published_at),
+            "published_at_source": p.published_at_source, "published_confidence": p.published_confidence,
+            "last_published_at": iso(p.last_published_at), "source_updated_at": iso(p.source_updated_at),
+            "first_seen_at": iso(p.first_seen_at), "last_seen_at": iso(p.last_seen_at),
+            "last_verified_at": iso(p.last_verified_at), "closed_at": iso(p.closed_at),
+            "update_count": p.update_count,
+        },
+        "duplicate": {"canonical_id": p.canonical_id, "reposted_from_id": p.reposted_from_id,
+                      "possible_duplicate_of_id": p.possible_duplicate_of_id, "reason": p.duplicate_reason},
+    }
+    if full:
+        out["description_html"] = p.description_html
+        out["description_text"] = p.description_text if not p.description_html else None
+        r = p.requirements
+        out["requirements"] = None if r is None else {
+            "extractor": r.extractor, "extractor_version": r.extractor_version, "seniority": r.seniority,
+            "min_years": r.min_years, "responsibilities": r.responsibilities, "domains": r.domains,
+            "remote_scope": r.remote_scope, "allowed_countries": r.allowed_countries,
+            "allowed_regions": r.allowed_regions, "timezone_range": r.timezone_range, "work_auth": r.work_auth,
+            "employment_type": r.employment_type, "compensation": r.compensation,
+            "mandatory_qualifications": r.mandatory_qualifications,
+            "skills": [{"skill": s.skill, "kind": s.kind, "evidence": s.evidence} for s in r.skills],
+        }
+    return out
+
+
+def match_out(m: JobMatch | None) -> dict[str, Any] | None:
+    if m is None:
+        return None
+    return {"id": m.id, "stage": m.stage, "eligibility": m.eligibility, "eligibility_checks": m.eligibility_checks,
+            "fit_score": m.fit_score, "components": m.components, "matching_skills": m.matching_skills,
+            "related_skills": m.related_skills, "missing_required": m.missing_required,
+            "missing_preferred": m.missing_preferred, "evidence": m.evidence, "gaps": m.gaps,
+            "explanation": m.explanation, "recommended_action": m.recommended_action,
+            "embedding_similarity": m.embedding_similarity, "priority_score": m.priority_score,
+            "priority_label": m.priority_label, "priority_factors": m.priority_factors,
+            "llm_assessment": m.llm_assessment, "scoring_version": m.scoring_version, "inputs_hash": m.inputs_hash,
+            "bookmarked": m.bookmarked, "dismissed": m.dismissed, "referral_available": m.referral_available,
+            "computed_at": iso(m.computed_at)}
+
+
+def skill_out(s: CandidateSkill) -> dict[str, Any]:
+    return {"id": s.id, "skill": s.skill, "years": s.years, "evidence": s.evidence, "source": s.source,
+            "approved": s.approved}
+
+
+def experience_out(e: CandidateExperience) -> dict[str, Any]:
+    return {"id": e.id, "company": e.company, "title": e.title, "start_date": e.start_date, "end_date": e.end_date,
+            "is_current": e.is_current, "location": e.location, "industry": e.industry, "bullets": e.bullets,
+            "technologies": e.technologies, "source": e.source, "approved": e.approved, "sort_order": e.sort_order}
+
+
+CANDIDATE_FIELDS = ("label", "full_name", "contact", "headline", "summary", "years_experience", "current_country",
+                    "current_city", "timezone", "desired_roles", "target_seniority", "industries",
+                    "preferred_countries", "work_arrangements", "employment_types", "work_authorizations",
+                    "salary_min", "salary_currency", "required_technologies", "excluded_technologies",
+                    "excluded_companies", "alert_min_priority", "digest_min_priority", "channels")
+
+
+def candidate_out(c: Candidate, *, full: bool = True) -> dict[str, Any]:
+    out: dict[str, Any] = {"id": c.id, "is_demo": c.is_demo, "created_at": iso(c.created_at),
+                           "updated_at": iso(c.updated_at)}
+    for f in CANDIDATE_FIELDS:
+        out[f] = getattr(c, f)
+    if full:
+        out["skills"] = [skill_out(s) for s in c.skills]
+        out["experiences"] = [experience_out(e) for e in c.experiences]
+    return out
+
+
+def document_out(d: ResumeDocument) -> dict[str, Any]:
+    return {"id": d.id, "filename": d.filename, "kind": d.kind, "size_bytes": d.size_bytes, "sha256": d.sha256,
+            "uploaded_at": iso(d.uploaded_at), "review_status": d.review_status, "extraction": d.extraction}
+
+
+def version_out(v: ResumeVersion) -> dict[str, Any]:
+    return {"id": v.id, "name": v.name, "category": v.category, "summary": v.summary, "skills": v.skills,
+            "experience_ids": v.experience_ids, "education": v.education, "certifications": v.certifications,
+            "source_document_id": v.source_document_id, "created_at": iso(v.created_at)}
+
+
+def material_out(m: ApplicationMaterial) -> dict[str, Any]:
+    return {"id": m.id, "candidate_id": m.candidate_id, "posting_id": m.posting_id,
+            "resume_version_id": m.resume_version_id, "kind": m.kind, "original": m.original, "content": m.content,
+            "verification": m.verification, "flagged_gaps": m.flagged_gaps, "generator": m.generator,
+            "status": m.status, "approved_at": iso(m.approved_at), "created_at": iso(m.created_at)}
+
+
+def application_out(a: Application) -> dict[str, Any]:
+    return {"id": a.id, "candidate_id": a.candidate_id, "posting_id": a.posting_id, "company_name": a.company_name,
+            "job_title": a.job_title, "status": a.status, "resume_version_id": a.resume_version_id,
+            "material_id": a.material_id, "application_url": a.application_url,
+            "job_published_at": iso(a.job_published_at), "applied_at": iso(a.applied_at),
+            "follow_up_at": iso(a.follow_up_at), "recruiter": a.recruiter, "referral_source": a.referral_source,
+            "source_kind": a.source_kind, "notes": a.notes, "created_at": iso(a.created_at),
+            "updated_at": iso(a.updated_at),
+            "events": [{"from": e.from_status, "to": e.to_status, "at": iso(e.at), "note": e.note} for e in a.events],
+            "interviews": [{"id": i.id, "scheduled_at": iso(i.scheduled_at), "kind": i.kind, "notes": i.notes}
+                           for i in a.interviews]}
+
+
+def alert_out(a: Alert) -> dict[str, Any]:
+    return {"id": a.id, "candidate_id": a.candidate_id, "posting_id": a.posting_id, "kind": a.kind,
+            "priority_score": a.priority_score, "payload": a.payload, "created_at": iso(a.created_at),
+            "read_at": iso(a.read_at)}
+
+
+def delivery_out(d: NotificationDelivery) -> dict[str, Any]:
+    return {"id": d.id, "alert_id": d.alert_id, "channel": d.channel, "status": d.status, "attempts": d.attempts,
+            "last_error": d.last_error, "subject": d.subject, "sent_at": iso(d.sent_at),
+            "next_attempt_at": iso(d.next_attempt_at), "created_at": iso(d.created_at)}

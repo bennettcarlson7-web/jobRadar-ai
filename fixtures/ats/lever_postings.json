@@ -1,0 +1,21 @@
+[
+  {
+    "id": "5ac21346-8e0c-4494-8e7a-3eb92ff77902",
+    "text": "Backend Engineer (Go)",
+    "categories": {"commitment": "Full-time", "department": "Engineering", "location": "Remote - Europe", "team": "Platform", "allLocations": ["Remote - Europe"]},
+    "country": "DE",
+    "createdAt": 1763985600000,
+    "workplaceType": "remote",
+    "description": "<div>We build payment infrastructure.</div>",
+    "descriptionPlain": "We build payment infrastructure.",
+    "lists": [
+      {"text": "Requirements", "content": "<li>3+ years with Go</li><li>Experience with gRPC and PostgreSQL</li><li>Based in the EU; we are unable to sponsor visas</li>"},
+      {"text": "Nice to have", "content": "<li>Kubernetes</li>"}
+    ],
+    "additional": "<div>Equal opportunity employer.</div>",
+    "additionalPlain": "Equal opportunity employer.",
+    "hostedUrl": "https://jobs.lever.co/examplefixture/5ac21346-8e0c-4494-8e7a-3eb92ff77902",
+    "applyUrl": "https://jobs.lever.co/examplefixture/5ac21346-8e0c-4494-8e7a-3eb92ff77902/apply",
+    "salaryRange": {"currency": "EUR", "interval": "per-year-salary", "min": 80000, "max": 100000}
+  }
+]

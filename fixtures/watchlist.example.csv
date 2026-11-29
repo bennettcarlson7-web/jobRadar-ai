@@ -1,0 +1,4 @@
+name,website,careers_url,industry,headquarters,priority,ats,board,feed_url,region,poll_minutes
+Example Greenhouse Co,https://example.com,https://example.com/careers,Developer tools,"San Francisco, US",2,greenhouse,REPLACE_WITH_BOARD_TOKEN,,global,15
+Example Lever Co,https://example.org,,Fintech,"London, GB",1,lever,REPLACE_WITH_SITE_NAME,,eu,15
+Example Ashby Co,https://example.net,,AI,"New York, US",3,ashby,REPLACE_WITH_JOB_BOARD_NAME,,global,15

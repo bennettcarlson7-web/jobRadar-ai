@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.pyc
+backend/.venv/
+backend/.mypy_cache/
+backend/.ruff_cache/
+backend/.pytest_cache/
+# Local data (databases, uploaded resumes, demo state) — contains personal data
+backend/data/
+*.db
+*.db-wal
+*.db-shm
+# Secrets
+.env
+backend/.env
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/test-results/
+frontend/playwright-report/

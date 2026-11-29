@@ -1,0 +1,175 @@
+"""Collection orchestration: leasing due sources, bounded-concurrency fetching, health tracking."""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from sqlalchemy import or_, select, update
+from sqlalchemy.orm import Session
+
+from app.adapters.base import NormalizedJob, SourceConfig
+from app.adapters.http import FetchError, HttpClient
+from app.adapters.registry import get_adapter
+from app.collectors.ingest import IngestStats, ingest_jobs
+from app.core.config import get_settings
+from app.core.events import emit
+from app.core.logging import log
+from app.core.timeutil import utcnow
+from app.db import session_scope
+from app.models import CollectionRun, JobSource
+
+logger = logging.getLogger("jobradar.collector")
+LEASE = timedelta(minutes=10)
+MAX_BACKOFF = timedelta(hours=6)
+
+
+@dataclass
+class RunResult:
+    source_id: int
+    status: str
+    stats: IngestStats | None = None
+    error: str | None = None
+
+
+def due_source_ids(session: Session, now: datetime) -> list[int]:
+    q = select(JobSource.id).where(
+        JobSource.enabled.is_(True), JobSource.kind != "manual",
+        or_(JobSource.next_poll_at.is_(None), JobSource.next_poll_at <= now),
+        or_(JobSource.lease_until.is_(None), JobSource.lease_until < now),
+    ).order_by(JobSource.next_poll_at.is_not(None), JobSource.next_poll_at)
+    return list(session.scalars(q))
+
+
+def claim(session: Session, source_id: int, now: datetime, *, force: bool = False) -> bool:
+    """Atomically lease a source so concurrent workers never poll it twice."""
+    cond = [JobSource.id == source_id]
+    if not force:
+        cond.append(or_(JobSource.lease_until.is_(None), JobSource.lease_until < now))
+    res = session.execute(update(JobSource).where(*cond).values(lease_until=now + LEASE, last_attempt_at=now))
+    return bool(getattr(res, "rowcount", 0))
+
+
+def _config(src: JobSource) -> SourceConfig:
+    return SourceConfig(id=src.id, kind=src.kind, board_token=src.board_token, feed_url=src.feed_url,
+                        region=src.region, company_name=src.company.name)
+
+
+def record_failure(session: Session, src: JobSource, run: CollectionRun, error: str, now: datetime) -> None:
+    src.consecutive_failures += 1
+    src.last_error = error[:1000]
+    src.status = "degraded" if src.consecutive_failures < 3 else "failing"
+    backoff = min(timedelta(minutes=src.poll_minutes) * (2 ** min(src.consecutive_failures, 8)), MAX_BACKOFF)
+    src.next_poll_at = now + backoff
+    src.lease_until = None
+    run.status = "failed"
+    run.error = error[:1000]
+    run.finished_at = utcnow()
+    emit(session, "source.failed", {"source_id": src.id, "error": error[:200]})
+
+
+def record_success(src: JobSource, run: CollectionRun, stats: IngestStats, now: datetime) -> None:
+    src.consecutive_failures = 0
+    src.last_error = "; ".join(stats.warnings) or None
+    src.status = "healthy" if not stats.warnings else "degraded"
+    src.last_success_at = now
+    src.next_poll_at = now + timedelta(minutes=src.poll_minutes)
+    src.lease_until = None
+    run.status = "success"
+    run.finished_at = utcnow()
+    run.fetched, run.new_count, run.updated_count = stats.fetched, stats.new, stats.updated
+    run.closed_count, run.reposted_count, run.duplicate_count = stats.closed, stats.reposted, stats.duplicates
+    if stats.warnings:
+        run.error = "; ".join(stats.warnings)
+
+
+async def _fetch(src_cfg: SourceConfig, http: HttpClient) -> list[NormalizedJob]:
+    return await get_adapter(src_cfg.kind).fetch(src_cfg, http)
+
+
+def _start_run(source_id: int, now: datetime, force: bool) -> tuple[SourceConfig, int, bool] | None:
+    with session_scope() as s:
+        if not claim(s, source_id, now, force=force):
+            return None
+        src = s.get(JobSource, source_id)
+        if src is None:
+            return None
+        run = CollectionRun(source_id=src.id, started_at=now, is_baseline=src.baseline_completed_at is None)
+        s.add(run)
+        s.flush()
+        return _config(src), run.id, src.company.is_demo or src.kind == "demo"
+
+
+def _finish_run(source_id: int, run_id: int, jobs: list[NormalizedJob] | None, error: str | None,
+                started: float, requests: int, is_demo: bool) -> RunResult:
+    now = utcnow()
+    with session_scope() as s:
+        src = s.get(JobSource, source_id)
+        run = s.get(CollectionRun, run_id)
+        assert src is not None and run is not None
+        run.duration_ms = int((time.monotonic() - started) * 1000)
+        run.http_requests = requests
+        if error is not None or jobs is None:
+            record_failure(s, src, run, error or "Unknown error", now)
+            log(logger, logging.WARNING, "collection failed", source_id=source_id, error=error)
+            return RunResult(source_id, "failed", error=error)
+        try:
+            with s.begin_nested():
+                stats = ingest_jobs(s, src, jobs, run, now=now, is_demo=is_demo)
+        except Exception as exc:  # a bad payload must not take down the scheduler
+            logger.exception("ingestion failed for source %s", source_id)
+            record_failure(s, src, run, f"Ingestion error: {type(exc).__name__}: {exc}", now)
+            return RunResult(source_id, "failed", error=str(exc))
+        record_success(src, run, stats, now)
+        log(logger, logging.INFO, "collection finished", source_id=source_id, fetched=stats.fetched,
+            new=stats.new, updated=stats.updated, closed=stats.closed, reposted=stats.reposted,
+            duplicates=stats.duplicates, baseline=run.is_baseline)
+        return RunResult(source_id, "success", stats=stats)
+
+
+
+async def collect_sources(source_ids: list[int] | None = None, *, force: bool = False,
+                          http: HttpClient | None = None) -> list[RunResult]:
+    """Poll the given sources (or every due source) with bounded concurrency."""
+    settings = get_settings()
+    now = utcnow()
+    if source_ids is None:
+        with session_scope() as s:
+            source_ids = due_source_ids(s, now)
+    if not source_ids:
+        return []
+    own_http = http is None
+    client = http or HttpClient(timeout=settings.http_timeout_seconds,
+                                rate_per_second=settings.per_host_requests_per_second)
+    sem = asyncio.Semaphore(settings.max_concurrent_sources)
+    ingest_lock = asyncio.Lock()
+
+    async def one(source_id: int) -> RunResult | None:
+        async with sem:
+            started = await asyncio.to_thread(_start_run, source_id, now, force)
+            if started is None:
+                return None
+            cfg, run_id, is_demo = started
+            t0 = time.monotonic()
+            before = client.requests
+            jobs: list[NormalizedJob] | None = None
+            error: str | None = None
+            try:
+                jobs = await _fetch(cfg, client)
+            except (FetchError, ValueError) as exc:
+                error = str(exc)
+            except Exception as exc:  # adapters must never crash the collector
+                logger.exception("adapter crashed for source %s", source_id)
+                error = f"{type(exc).__name__}: {exc}"
+            async with ingest_lock:  # serialize writes (SQLite has a single writer)
+                return await asyncio.to_thread(_finish_run, source_id, run_id, jobs, error, t0,
+                                               client.requests - before, is_demo)
+
+    try:
+        results = await asyncio.gather(*(one(i) for i in source_ids))
+    finally:
+        if own_http:
+            await client.aclose()
+    return [r for r in results if r is not None]
