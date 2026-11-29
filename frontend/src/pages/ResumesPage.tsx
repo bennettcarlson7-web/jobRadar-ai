@@ -58,7 +58,7 @@ function Documents({ candidateId }: { candidateId: number }) {
         </>
       }
     >
-      <p className="mb-3 text-xs text-slate-500">PDF, DOCX, TXT or JSON (JSON Resume), up to 5 MB. The original file is kept unchanged; extracted items are a draft until you approve them.</p>
+      <p className="mb-3 text-xs text-slate-500">PDF, DOCX, TXT or JSON (JSON Resume), up to 4 MB. The original file is kept unchanged; extracted items are a draft until you approve them.</p>
       <InlineError error={upload.error} />
       {docs.isLoading ? (
         <Loading />
