@@ -4,10 +4,12 @@ import { formatSalary, placeLine } from "../services/format";
 import { Badge } from "./ui";
 import { DemoBadge, DiscoveryBadge, EligibilityBadge, FitScore, FreshnessLine, PriorityBadge } from "./badges";
 
-export function JobCard({ job, timeZone, onBookmark }: {
+export function JobCard({ job, timeZone, onBookmark, showScore = true }: {
   job: FeedItem;
   timeZone?: string;
   onBookmark?: (job: FeedItem) => void;
+  /** Off when there is no profile to score against, so an empty score isn't shown. */
+  showScore?: boolean;
 }) {
   const m = job.match;
   const salary = formatSalary(job.salary);
@@ -44,7 +46,7 @@ export function JobCard({ job, timeZone, onBookmark }: {
         </div>
       </div>
       <div className="flex shrink-0 flex-col items-end justify-between gap-2">
-        <FitScore score={m?.fit_score} />
+        {showScore ? <FitScore score={m?.fit_score} /> : <span />}
         <div className="flex items-center gap-1">
           {onBookmark && m && (
             <button

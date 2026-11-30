@@ -171,7 +171,7 @@ function LatestJobs() {
         ) : latest.data?.items.length ? (
           <div className="space-y-3">
             {latest.data.items.map((j) => (
-              <JobCard key={j.id} job={j} />
+              <JobCard key={j.id} job={j} showScore={false} />
             ))}
           </div>
         ) : (

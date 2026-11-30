@@ -227,7 +227,7 @@ export function FeedPage() {
           </div>
         )}
 
-        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3 dark:border-slate-800">
+        <div className={cx("mt-3 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3 dark:border-slate-800", !hasProfile && nActive === 0 && "hidden")}>
           {hasProfile && <span className="text-xs font-medium text-slate-500">Saved searches</span>}
           {!hasProfile ? null : saved.data?.length ? (
             saved.data.map((s) => (
@@ -295,7 +295,7 @@ export function FeedPage() {
       ) : feed.data && feed.data.items.length ? (
         <div className="space-y-3">
           {feed.data.items.map((j) => (
-            <JobCard key={j.id} job={j} timeZone={candidate?.timezone} onBookmark={hasProfile ? (job) => bookmark.mutate(job) : undefined} />
+            <JobCard key={j.id} job={j} timeZone={candidate?.timezone} onBookmark={hasProfile ? (job) => bookmark.mutate(job) : undefined} showScore={hasProfile} />
           ))}
         </div>
       ) : (
