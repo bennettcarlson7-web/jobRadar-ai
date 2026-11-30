@@ -16,6 +16,7 @@ import { ApplicationsPage } from "./pages/ApplicationsPage";
 import { AnalyticsPage } from "./pages/AnalyticsPage";
 import { NotificationsPage } from "./pages/NotificationsPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { GuidePage } from "./pages/GuidePage";
 
 export function App() {
   const me = useQuery({ queryKey: ["me"], queryFn: () => api.get<Me>("/auth/me"), retry: false });
@@ -41,6 +42,7 @@ export function App() {
           <Route path="/analytics" element={<AnalyticsPage />} />
           <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/guide" element={<GuidePage />} />
           <Route path="*" element={<p className="text-sm text-slate-500">Page not found.</p>} />
         </Routes>
       </Layout>

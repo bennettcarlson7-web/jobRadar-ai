@@ -1,0 +1,197 @@
+import type { ReactNode } from "react";
+import { Link } from "react-router";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "../services/api";
+import type { Health } from "../types/api";
+import { Card, Notice, PageHeader } from "../components/ui";
+
+/** In-app user guide. Keep in sync with docs/USER_GUIDE.md. */
+export function GuidePage() {
+  const health = useQuery({ queryKey: ["health"], queryFn: () => api.get<Health>("/system/health") });
+  const onVercel = health.data?.mode.platform === "vercel";
+
+  return (
+    <div className="max-w-3xl space-y-5">
+      <PageHeader
+        title="How to use JobRadar"
+        subtitle="Set up once, then check the feed for new roles that fit you."
+      />
+
+      <Notice>
+        JobRadar watches the job boards of companies you choose and spots roles as soon as they are published. It
+        checks each role against your profile and alerts you to the ones worth applying for. It{" "}
+        <strong>never applies or contacts employers for you</strong>. You always apply on the employer's official page.
+      </Notice>
+
+      <Card title="First-time setup (about 15 minutes)">
+        <ol className="space-y-4">
+          <Step n={1} title={<>Create your profile in <Go to="/candidates">Profiles</Go></>}>
+            <p>
+              Click <B>New profile</B>. Fill in the fields that decide which jobs you can apply for. These matter most:
+              current country, work authorization and sponsorship, time zone (for example{" "}
+              <code>America/New_York</code>), work arrangement, employment type, desired roles and minimum salary. Add
+              any companies or technologies you want to exclude, then click <B>Save profile</B>.
+            </p>
+            <Tip>Only <B>approved</B> skills and experience count for matching.</Tip>
+          </Step>
+
+          <Step n={2} title={<>Upload your resume in <Go to="/resumes">Resumes</Go></>}>
+            <p>
+              Upload a PDF, DOCX, TXT or JSON Resume file, up to 4 MB. JobRadar extracts your skills, roles and
+              education as a draft. Tick the correct items and click <B>Approve selected</B>, fixing any verification
+              issues first.
+            </p>
+            <Tip>
+              Optional: create a <B>master resume version</B> for each kind of role you apply for, such as Backend or
+              Data. Tailoring then picks the best version for each job.
+            </Tip>
+          </Step>
+
+          <Step n={3} title={<>Add employers in the <Go to="/watchlist">Employer watchlist</Go></>}>
+            <p>
+              Click <B>Add company</B>, enter the name and choose a priority (dream employers rank higher). Then pick the
+              source type and enter the board identifier, which is in the company's careers page URL:
+            </p>
+            <div className="mt-2 overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="py-1 pr-4 font-medium">Careers page</th>
+                    <th className="py-1 pr-4 font-medium">Source type</th>
+                    <th className="py-1 font-medium">Board identifier</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  <Row url="boards.greenhouse.io/stripe" type="Greenhouse" id="stripe" />
+                  <Row url="jobs.lever.co/spotify" type="Lever" id="spotify" />
+                  <Row url="jobs.ashbyhq.com/notion" type="Ashby" id="notion" />
+                </tbody>
+              </table>
+            </div>
+            <p className="mt-2">
+              Then click <B>Check all now</B>. To add many companies at once, use <B>Bulk import CSV/JSON</B>.
+            </p>
+            <Tip>
+              The <B>first check of each company is a baseline</B>. It records the jobs already open without marking them
+              new or alerting you. Only jobs published after that point count as new.
+            </Tip>
+          </Step>
+        </ol>
+      </Card>
+
+      <Card title="When does it check?">
+        <ul className="list-disc space-y-1 pl-5">
+          {onVercel ? (
+            <li>
+              <B>Automatically once a day</B>, at 12:00 UTC (7 AM New York, 1 PM London).
+            </li>
+          ) : (
+            <li>
+              <B>Automatically</B>, every few minutes, following each company's poll interval.
+            </li>
+          )}
+          <li>
+            <B>Whenever you like</B>: click <B>Check all now</B> on the <Go to="/watchlist">Watchlist</Go>, or{" "}
+            <B>Run now</B> for a single company.
+          </li>
+        </ul>
+      </Card>
+
+      <Card title="Daily use">
+        <dl className="space-y-3">
+          <Item title={<Go to="/jobs">Find jobs</Go>}>
+            The <Go to="/">Dashboard</Go> shows the past 24 hours. The <Go to="/jobs">Live job feed</Go> lists every open
+            job, filtered by search terms, location, fit score, salary and posting date, and sorted by priority. Use{" "}
+            <B>Saved searches</B> to keep filters you use often. <B>Import a job</B> adds a posting you found elsewhere.
+          </Item>
+          <Item title="Decide on a job">
+            Open a job to see its <B>Eligibility</B>, <B>Fit score</B> (the skills you have and those you're missing),{" "}
+            <B>Application priority</B> and <B>Freshness</B>. Items marked <B>Unknown</B> are not treated as eligible:
+            check <B>Verify before applying</B>. A reposted job isn't new.
+          </Item>
+          <Item title="Act on it">
+            <B>Shortlist & track</B> adds the job to <Go to="/applications">Applications</Go>. <B>Tailor resume</B>{" "}
+            builds a resume and cover letter from your approved facts only. Missing qualifications are listed and never
+            added. <B>Official application ↗</B> opens the employer's page, where you apply.
+          </Item>
+          <Item title={<Go to="/applications">Track applications</Go>}>
+            Update the status as you go, from applied through interview to offer, and add notes, recruiter details,
+            follow-up dates and interviews. <B>Add external application</B> tracks one you applied to elsewhere.
+          </Item>
+          <Item title={<Go to="/notifications">Alerts</Go>}>
+            Each strong match creates one in-app alert. Reposts and duplicates never alert twice. You can set alert
+            thresholds in your profile. Email, Telegram and Slack need extra server setup (shown in{" "}
+            <Go to="/settings">Settings</Go>).
+          </Item>
+          <Item title={<Go to="/analytics">Analytics</Go>}>
+            Jobs discovered, applications, response and interview rates, and results by source and resume version. A
+            "—" means no data yet, which is different from zero.
+          </Item>
+          <Item title={<Go to="/settings">Settings & health</Go>}>
+            <B>Source health</B> shows each company's last success and last error. A failing source usually has a wrong
+            board identifier.
+          </Item>
+        </dl>
+      </Card>
+
+      <Card title="Tips">
+        <ul className="list-disc space-y-1 pl-5">
+          <li>After editing your profile, click <B>Re-run matching</B> to update the scores.</li>
+          <li>Keep exclusions short. Any excluded company or technology makes a job ineligible.</li>
+          <li>Click <B>Check all now</B> before a job-hunting session so the feed is fresh.</li>
+          {onVercel && (
+            <li>
+              Each check covers up to 40 companies at a time. If it reports some remaining, click <B>Check all now</B>{" "}
+              again.
+            </li>
+          )}
+        </ul>
+      </Card>
+    </div>
+  );
+}
+
+function Step({ n, title, children }: { n: number; title: ReactNode; children: ReactNode }) {
+  return (
+    <li className="flex gap-3">
+      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-600 text-xs font-semibold text-white">
+        {n}
+      </span>
+      <div className="min-w-0 flex-1 space-y-2 text-sm text-slate-700 dark:text-slate-300">
+        <h3 className="font-semibold text-slate-900 dark:text-slate-100">{title}</h3>
+        {children}
+      </div>
+    </li>
+  );
+}
+
+function Item({ title, children }: { title: ReactNode; children: ReactNode }) {
+  return (
+    <div className="text-sm">
+      <dt className="font-semibold text-slate-900 dark:text-slate-100">{title}</dt>
+      <dd className="mt-0.5 text-slate-700 dark:text-slate-300">{children}</dd>
+    </div>
+  );
+}
+
+function Row({ url, type, id }: { url: string; type: string; id: string }) {
+  return (
+    <tr>
+      <td className="py-1 pr-4"><code>{url}</code></td>
+      <td className="py-1 pr-4">{type}</td>
+      <td className="py-1"><code>{id}</code></td>
+    </tr>
+  );
+}
+
+function Tip({ children }: { children: ReactNode }) {
+  return <p className="rounded-lg bg-slate-50 px-3 py-2 text-slate-600 dark:bg-slate-800/60 dark:text-slate-400">{children}</p>;
+}
+
+function Go({ to, children }: { to: string; children: ReactNode }) {
+  return <Link to={to} className="text-brand-600 hover:underline dark:text-brand-500">{children}</Link>;
+}
+
+function B({ children }: { children: ReactNode }) {
+  return <strong className="font-semibold text-slate-900 dark:text-slate-100">{children}</strong>;
+}

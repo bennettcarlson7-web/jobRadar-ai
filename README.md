@@ -24,7 +24,7 @@ The goal is **more qualified interviews per hour spent applying**, not more appl
 
 Demo data is **synthetic**: companies end in "(Demo)", jobs link to example.com, every demo job carries a "Synthetic demo" badge, and demo jobs are shown only to the demo candidate.
 
-**Using the app:** see the [User Guide](docs/USER_GUIDE.md).
+**Using the app:** open **How to use** in the app sidebar, or see the [User Guide](docs/USER_GUIDE.md).
 
 ## Quick start (local, Windows)
 

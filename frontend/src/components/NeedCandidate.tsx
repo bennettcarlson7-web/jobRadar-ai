@@ -24,6 +24,9 @@ export function NeedCandidate() {
           Load synthetic demo
         </Button>
       </div>
+      <p className="mt-3 text-xs">
+        New here? Read <Link to="/guide" className="text-brand-600 hover:underline">How to use JobRadar</Link>.
+      </p>
       <InlineError error={seed.error} />
     </Empty>
   );
