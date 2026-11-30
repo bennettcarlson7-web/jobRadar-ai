@@ -137,10 +137,7 @@ function LatestJobs() {
     queryKey: ["jobs", null, "latest"],
     queryFn: () => api.get<FeedResponse>("/jobs?sort=published&limit=10"),
   });
-  const today = useQuery({
-    queryKey: ["jobs", null, "today"],
-    queryFn: () => api.get<FeedResponse>("/jobs?sort=published&freshness_hours=24&limit=1"),
-  });
+  const health = useQuery({ queryKey: ["health"], queryFn: () => api.get<Health>("/system/health") });
   return (
     <div className="space-y-5">
       <PageHeader title="Dashboard" subtitle="The newest jobs from watched employers" />
@@ -157,7 +154,7 @@ function LatestJobs() {
       </Notice>
       <div className="grid gap-3 sm:grid-cols-2">
         <Stat label="Open jobs" value={latest.data?.total} />
-        <Stat label="Published or found in the last 24 hours" value={today.data?.total} />
+        <Stat label="Employers watched" value={health.data?.sources.total} />
       </div>
       <Card
         title="Newest jobs"
