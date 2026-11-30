@@ -12,7 +12,9 @@ import type { RefreshResult } from "../types/api";
 /** Sources left over, or an analysis backlog that the last call made progress on. */
 export function hasMoreWork(d: RefreshResult | undefined): boolean {
   if (!d) return false;
-  return d.remaining > 0 || (d.pending_analysis > 0 && (d.matching?.analyzed ?? 0) > 0);
+  const m = d.matching;
+  const progressed = m ? m.analyzed + m.matched + m.failed > 0 : false;
+  return d.remaining > 0 || (d.pending_analysis > 0 && progressed);
 }
 
 export function useAutoRefresh(enabled: boolean) {

@@ -271,7 +271,12 @@ def process_pending(session: Session, *, limit: int = 300, allow_llm: bool = Tru
     else:
         q = q.where(JobPosting.analysis_status == "pending", JobPosting.canonical_id.is_(None),
                     JobPosting.status == "open")
-    postings = session.scalars(q.order_by(JobPosting.first_seen_at.desc()).limit(limit)).all()
+    q = q.order_by(JobPosting.first_seen_at.desc()).limit(limit)
+    if posting_ids is None and session.get_bind().dialect.name == "postgresql":
+        # Concurrent workers (two open tabs, a cron run during a visit) each take different postings
+        # instead of analyzing the same ones and colliding on the one-requirements-row-per-posting rule.
+        q = q.with_for_update(of=JobPosting, skip_locked=True)
+    postings = session.scalars(q).all()
     cq = select(Candidate).options(selectinload(Candidate.skills), selectinload(Candidate.experiences))
     if candidate_ids is not None:
         cq = cq.where(Candidate.id.in_(candidate_ids))
