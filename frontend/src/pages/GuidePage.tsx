@@ -27,7 +27,8 @@ export function GuidePage() {
         <p className="text-sm text-slate-700 dark:text-slate-300">
           You don't need a profile or resume to see jobs. JobRadar starts with 28 well-known employers, such as
           Stripe, Airbnb, Spotify and Notion, and checks them automatically, so the <Go to="/">Dashboard</Go> and{" "}
-          <Go to="/jobs">Live job feed</Go> list their newest jobs. You can remove any of them or add your own in the{" "}
+          <Go to="/jobs">Live job feed</Go> list their newest jobs. Only <B>remote jobs open to the US</B> are kept: a role
+          is included when its location names the US (or North America) or it is remote with no country limit. You can remove any of them or add your own in the{" "}
           <Go to="/watchlist">Employer watchlist</Go>. The setup below adds what only a profile can give: fit scores,
           eligibility checks, alerts and tailored resumes.
         </p>

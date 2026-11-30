@@ -501,6 +501,7 @@ export interface Health {
     database: string;
     platform?: "vercel" | "self-hosted";
     storage?: string;
+    job_scope?: "all" | "remote_us";
   };
   sources: { total: number; by_status: Record<string, number> };
   runs_24h: Record<string, number>;

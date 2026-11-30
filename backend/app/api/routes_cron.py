@@ -16,6 +16,7 @@ from fastapi import APIRouter, Header, HTTPException
 
 from app.core.config import get_settings
 from app.db import session_scope
+from app.services.scope_cleanup import apply_job_scope
 from app.services.starter import ensure_starter_watchlist
 from app.workers.jobs import collection_tick, delivery_tick, maintenance_tick, retention_tick
 
@@ -40,6 +41,7 @@ def cron_collect(authorization: Auth = None) -> dict[str, Any]:
     _authorize(authorization)
     with session_scope() as session:
         starter_added = ensure_starter_watchlist(session)
+        apply_job_scope(session)
     s = get_settings()
     deadline = time.monotonic() + s.tick_budget_seconds
     out = collection_tick(max_sources=s.tick_max_sources, deadline=deadline)

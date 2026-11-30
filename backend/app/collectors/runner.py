@@ -14,6 +14,7 @@ from app.adapters.base import NormalizedJob, SourceConfig
 from app.adapters.http import FetchError, HttpClient
 from app.adapters.registry import get_adapter
 from app.collectors.ingest import IngestStats, ingest_jobs
+from app.collectors.scope import in_scope
 from app.core.config import get_settings
 from app.core.events import emit
 from app.core.logging import log
@@ -166,6 +167,9 @@ async def collect_sources(source_ids: list[int] | None = None, *, force: bool = 
             except Exception as exc:  # adapters must never crash the collector
                 logger.exception("adapter crashed for source %s", source_id)
                 error = f"{type(exc).__name__}: {exc}"
+            if jobs is not None and not is_demo and settings.job_scope != "all":
+                # Out-of-scope jobs are never stored; ones stored earlier are closed like any vanished job.
+                jobs = [j for j in jobs if in_scope(settings.job_scope, j.workplace_type, j.location_text)]
             async with ingest_lock:  # serialize writes (SQLite has a single writer)
                 return await asyncio.to_thread(_finish_run, source_id, run_id, jobs, error, t0,
                                                client.requests - before, is_demo)

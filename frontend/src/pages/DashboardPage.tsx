@@ -140,7 +140,12 @@ function LatestJobs() {
   const health = useQuery({ queryKey: ["health"], queryFn: () => api.get<Health>("/system/health") });
   return (
     <div className="space-y-5">
-      <PageHeader title="Dashboard" subtitle="The newest jobs from watched employers" />
+      <PageHeader
+        title="Dashboard"
+        subtitle={health.data?.mode.job_scope === "remote_us"
+          ? "The newest remote jobs open to the US, from watched employers"
+          : "The newest jobs from watched employers"}
+      />
       <Notice>
         No profile needed to browse: JobRadar checks employers automatically and lists their newest jobs.{" "}
         <Link to="/candidates" className="font-medium underline">
@@ -153,7 +158,7 @@ function LatestJobs() {
         .
       </Notice>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Stat label="Open jobs" value={latest.data?.total} />
+        <Stat label={health.data?.mode.job_scope === "remote_us" ? "Open remote US jobs" : "Open jobs"} value={latest.data?.total} />
         <Stat label="Employers watched" value={health.data?.sources.total} />
       </div>
       <Card

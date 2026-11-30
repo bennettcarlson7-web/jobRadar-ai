@@ -28,6 +28,7 @@ from app.core.timeutil import utcnow
 from app.db import session_scope
 from app.matching.pipeline import awaiting_analysis
 from app.models import CollectionRun, Company, JobPosting, JobSource
+from app.services.scope_cleanup import apply_job_scope
 from app.services.starter import ensure_starter_watchlist
 from app.workers.jobs import delivery_tick, matching_tick
 
@@ -306,7 +307,7 @@ async def refresh_sources(db: DB, user: AdminUser) -> dict[str, Any]:
     source not checked within `auto_refresh_minutes`, oldest first. Bounded in time; when sources are
     left over (`remaining` > 0) the client calls again. Leases stop two open tabs polling one source."""
     settings = get_settings()
-    starter_added = await run_in_threadpool(_seed_starter)
+    starter_added, scope_deleted = await run_in_threadpool(_prepare)
     now = utcnow()
     cutoff = now - timedelta(minutes=settings.auto_refresh_minutes)
     stale = list(db.scalars(
@@ -314,8 +315,8 @@ async def refresh_sources(db: DB, user: AdminUser) -> dict[str, Any]:
                                    or_(JobSource.last_attempt_at.is_(None), JobSource.last_attempt_at < cutoff))
         .order_by(JobSource.last_attempt_at.is_not(None), JobSource.last_attempt_at)))
     db.rollback()  # release the read transaction before the long-running work below
-    out: dict[str, Any] = {"starter_added": starter_added, "refreshed": bool(stale), "sources": 0, "failed": 0,
-                           "new_jobs": 0, "remaining": 0}
+    out: dict[str, Any] = {"starter_added": starter_added, "scope_deleted": scope_deleted, "refreshed": bool(stale),
+                           "sources": 0, "failed": 0, "new_jobs": 0, "remaining": 0}
     pending_before = _pending_analysis(db)
     if not stale and pending_before:
         # Nothing to poll, but a large first collection left postings unanalyzed: keep working through them.
@@ -345,9 +346,10 @@ def _pending_analysis(db: DB) -> int:
     return db.scalar(select(func.count()).select_from(JobPosting).where(*awaiting_analysis())) or 0
 
 
-def _seed_starter() -> int:
+def _prepare() -> tuple[int, int]:
+    """Seed the starter watchlist and apply the job scope to stored postings (each only once)."""
     with session_scope() as s:
-        return ensure_starter_watchlist(s)
+        return ensure_starter_watchlist(s), apply_job_scope(s)
 
 
 def _iso(dt: datetime | None) -> str | None:

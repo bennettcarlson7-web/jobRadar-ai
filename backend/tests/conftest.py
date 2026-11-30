@@ -16,6 +16,7 @@ os.environ.update({
     "JOBRADAR_AUTH_MODE": "local",
     "JOBRADAR_LOG_LEVEL": "WARNING",
     "JOBRADAR_STARTER_WATCHLIST": "false",
+    "JOBRADAR_JOB_SCOPE": "all",  # tests use synthetic postings from everywhere; scope tests opt in
 })
 
 import pytest  # noqa: E402

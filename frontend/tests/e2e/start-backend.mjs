@@ -20,6 +20,7 @@ const env = {
   JOBRADAR_PORT: "8010",
   JOBRADAR_LOG_LEVEL: "WARNING",
   JOBRADAR_STARTER_WATCHLIST: "false", // never reach real job boards from tests
+  JOBRADAR_JOB_SCOPE: "all",
 };
 
 const mig = spawnSync(python, ["-m", "alembic", "upgrade", "head"], { cwd: backend, env, stdio: "inherit" });

@@ -4,7 +4,7 @@ JobRadar AI watches the job boards of companies you choose and spots roles as so
 
 It **never applies or contacts employers for you**. You always apply yourself, on the employer's official page.
 
-**No setup needed to browse:** JobRadar starts with 28 well-known employers, such as Stripe, Airbnb, Spotify and Notion, and checks them automatically. The Dashboard and Live job feed list their newest jobs right away, with no profile or resume. You can remove any of these employers or add your own in the Employer watchlist. A profile adds fit scores, eligibility checks, alerts and tailored resumes.
+**No setup needed to browse:** JobRadar starts with 28 well-known employers, such as Stripe, Airbnb, Spotify and Notion, and checks them automatically. The Dashboard and Live job feed list their newest jobs right away, with no profile or resume. Only **remote jobs open to the US** are kept: a role is included when its location names the US (or North America) or it is remote with no country limit. Everything else is skipped and never stored. You can remove any of these employers or add your own in the Employer watchlist. A profile adds fit scores, eligibility checks, alerts and tailored resumes.
 
 **Open:** https://job-radar-ai-delta.vercel.app. Sign in with your email and password. There is one admin account, and new sign-ups are closed.
 

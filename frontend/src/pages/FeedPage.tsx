@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../services/api";
-import type { FeedItem, FeedResponse, SavedSearch } from "../types/api";
+import type { FeedItem, FeedResponse, Health, SavedSearch } from "../types/api";
 import { useCandidate } from "../hooks/useCandidate";
 import {
   DEFAULT_FILTERS,
@@ -75,6 +75,8 @@ export function FeedPage() {
     enabled: !isLoading,
     placeholderData: keepPreviousData,
   });
+  const health = useQuery({ queryKey: ["health"], queryFn: () => api.get<Health>("/system/health") });
+  const remoteUsOnly = health.data?.mode.job_scope === "remote_us";
   const saved = useQuery({
     queryKey: ["saved-searches", candidateId],
     queryFn: () => api.get<SavedSearch[]>(`/candidates/${candidateId}/saved-searches`),
@@ -107,13 +109,15 @@ export function FeedPage() {
     <div className="space-y-4">
       <PageHeader
         title="Live job feed"
-        subtitle="Updates automatically as watched employers publish new roles."
+        subtitle={remoteUsOnly
+          ? "Remote jobs open to the US. Updates automatically as watched employers publish new roles."
+          : "Updates automatically as watched employers publish new roles."}
         actions={<Button onClick={() => setImportOpen(true)}>Import a job</Button>}
       />
       {importOpen && <ImportJobDialog onClose={() => setImportOpen(false)} />}
       {!hasProfile && (
         <Notice>
-          Showing the newest jobs from every watched employer.{" "}
+          Showing the newest {remoteUsOnly ? "remote, US-open " : ""}jobs from every watched employer.{" "}
           <Link to="/candidates" className="font-medium underline">
             Create a profile
           </Link>{" "}
@@ -173,12 +177,16 @@ export function FeedPage() {
               ))}
             </>
           )}
-          <span className={cx("text-xs font-medium text-slate-500", hasProfile && "ml-2")}>Work</span>
-          {WORKPLACES.map(([v, label]) => (
-            <Chip key={v} active={filters.workplace.includes(v)} onClick={() => set({ workplace: toggle(filters.workplace, v) })}>
-              {label}
-            </Chip>
-          ))}
+          {!remoteUsOnly && (
+            <>
+              <span className={cx("text-xs font-medium text-slate-500", hasProfile && "ml-2")}>Work</span>
+              {WORKPLACES.map(([v, label]) => (
+                <Chip key={v} active={filters.workplace.includes(v)} onClick={() => set({ workplace: toggle(filters.workplace, v) })}>
+                  {label}
+                </Chip>
+              ))}
+            </>
+          )}
           {hasProfile && (
             <Chip active={filters.bookmarked} onClick={() => set({ bookmarked: !filters.bookmarked })}>
               ★ Bookmarked
