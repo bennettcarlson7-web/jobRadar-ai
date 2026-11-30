@@ -19,7 +19,7 @@ from app.core.security import UnsafeURLError
 from app.core.text import normalize_company
 from app.core.timeutil import utcnow
 from app.db import session_scope
-from app.matching.pipeline import process_pending
+from app.matching.pipeline import awaiting_analysis, process_pending
 from app.models import (
     Application,
     Company,
@@ -133,7 +133,7 @@ def feed(
         items.append(item)
     return {"total": total, "items": items, "limit": limit, "offset": offset, "generated_at": now.isoformat(),
             "pending_analysis": db.scalar(select(func.count()).select_from(JobPosting).where(
-                JobPosting.analysis_status == "pending", JobPosting.status == "open")) or 0}
+                *awaiting_analysis())) or 0}
 
 
 @router.get("/jobs/{posting_id}")

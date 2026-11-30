@@ -19,6 +19,7 @@ from app.core.config import get_settings
 from app.core.security import hash_password, new_token, token_hash, verify_password
 from app.core.timeutil import utcnow
 from app.db import session_scope
+from app.matching.pipeline import awaiting_analysis
 from app.models import AuthSession, CollectionRun, FeedEvent, JobPosting, JobSource, User
 from app.services.settings import DEFAULTS, all_settings, set_setting
 
@@ -125,7 +126,7 @@ def health(db: DB, user: CurrentUser) -> dict[str, Any]:
         "runs_24h": dict(runs),
         "postings": {"open": db.scalar(select(func.count()).select_from(JobPosting).where(JobPosting.status == "open")) or 0,
                      "pending_analysis": db.scalar(select(func.count()).select_from(JobPosting)
-                                                   .where(JobPosting.analysis_status == "pending")) or 0,
+                                                   .where(*awaiting_analysis())) or 0,
                      "analysis_failed": db.scalar(select(func.count()).select_from(JobPosting)
                                                   .where(JobPosting.analysis_status == "failed")) or 0},
         "ai": {"provider": provider.name if provider else "none", "model": provider.model if provider else None,

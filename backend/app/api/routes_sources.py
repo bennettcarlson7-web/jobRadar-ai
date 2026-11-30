@@ -26,6 +26,7 @@ from app.core.security import UnsafeURLError, validate_public_url
 from app.core.text import normalize_company
 from app.core.timeutil import utcnow
 from app.db import session_scope
+from app.matching.pipeline import awaiting_analysis
 from app.models import CollectionRun, Company, JobPosting, JobSource
 from app.services.starter import ensure_starter_watchlist
 from app.workers.jobs import delivery_tick, matching_tick
@@ -341,8 +342,7 @@ async def refresh_sources(db: DB, user: AdminUser) -> dict[str, Any]:
 
 
 def _pending_analysis(db: DB) -> int:
-    return db.scalar(select(func.count()).select_from(JobPosting).where(
-        JobPosting.analysis_status == "pending", JobPosting.status == "open")) or 0
+    return db.scalar(select(func.count()).select_from(JobPosting).where(*awaiting_analysis())) or 0
 
 
 def _seed_starter() -> int:

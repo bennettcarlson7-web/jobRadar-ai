@@ -14,7 +14,7 @@ from datetime import timedelta
 from typing import Any
 
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
@@ -262,6 +262,12 @@ def alert_payload(m: JobMatch, p: JobPosting, c: Candidate) -> dict[str, Any]:
     }
 
 
+def awaiting_analysis() -> tuple[ColumnElement[bool], ...]:
+    """Postings the matching queue will still process. Duplicates (canonical_id set) are never analyzed,
+    so every 'still being analyzed' count must use this same filter."""
+    return (JobPosting.analysis_status == "pending", JobPosting.canonical_id.is_(None), JobPosting.status == "open")
+
+
 def process_pending(session: Session, *, limit: int = 300, allow_llm: bool = True,
                     candidate_ids: list[int] | None = None, posting_ids: list[int] | None = None) -> dict[str, int]:
     """Analyze new/changed postings and (re)match them against every candidate."""
@@ -269,8 +275,7 @@ def process_pending(session: Session, *, limit: int = 300, allow_llm: bool = Tru
     if posting_ids is not None:
         q = q.where(JobPosting.id.in_(posting_ids))
     else:
-        q = q.where(JobPosting.analysis_status == "pending", JobPosting.canonical_id.is_(None),
-                    JobPosting.status == "open")
+        q = q.where(*awaiting_analysis())
     q = q.order_by(JobPosting.first_seen_at.desc()).limit(limit)
     if posting_ids is None and session.get_bind().dialect.name == "postgresql":
         # Concurrent workers (two open tabs, a cron run during a visit) each take different postings
