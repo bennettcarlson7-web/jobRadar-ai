@@ -552,5 +552,7 @@ export interface RefreshResult {
   new_jobs: number;
   remaining: number;
   sources_total: number;
+  pending_analysis: number;
+  matching?: { analyzed: number; matched: number; alerts: number; failed: number };
   last_checked_at: string | null;
 }

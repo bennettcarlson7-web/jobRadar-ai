@@ -9,6 +9,12 @@ import type { RefreshResult } from "../types/api";
  * watchlist with well-known employers. Large first runs come back in parts (`remaining`), so keep calling
  * until nothing is left. Only admins may trigger collection; for anyone else this stays idle.
  */
+/** Sources left over, or an analysis backlog that the last call made progress on. */
+export function hasMoreWork(d: RefreshResult | undefined): boolean {
+  if (!d) return false;
+  return d.remaining > 0 || (d.pending_analysis > 0 && (d.matching?.analyzed ?? 0) > 0);
+}
+
 export function useAutoRefresh(enabled: boolean) {
   const qc = useQueryClient();
   const q = useQuery({
@@ -18,11 +24,11 @@ export function useAutoRefresh(enabled: boolean) {
     retry: false,
     staleTime: 10 * 60_000,
     refetchOnWindowFocus: true,
-    refetchInterval: (query) => ((query.state.data?.remaining ?? 0) > 0 && !query.state.error ? 1_000 : false),
+    refetchInterval: (query) => (!query.state.error && hasMoreWork(query.state.data) ? 1_000 : false),
   });
   const data = q.data;
   useEffect(() => {
-    if (data && (data.sources > 0 || data.starter_added > 0)) {
+    if (data && (data.sources > 0 || data.starter_added > 0 || (data.matching?.analyzed ?? 0) > 0)) {
       for (const key of ["jobs", "dashboard", "health", "companies", "sources", "alerts"]) {
         qc.invalidateQueries({ queryKey: [key] });
       }

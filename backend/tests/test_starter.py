@@ -115,3 +115,18 @@ def test_collection_starts_no_source_after_the_deadline(db: Session) -> None:
     assert results == []
     db.refresh(src)
     assert src.last_attempt_at is None  # untouched: still due next time
+
+
+def test_refresh_drains_the_analysis_backlog_when_nothing_is_stale(
+        client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[float | None] = []
+
+    def fake_matching(*, deadline: float | None = None) -> dict[str, int]:
+        calls.append(deadline)
+        return {"analyzed": 5, "matched": 5, "alerts": 0, "failed": 0}
+
+    monkeypatch.setattr(routes_sources, "matching_tick", fake_matching)
+    monkeypatch.setattr(routes_sources, "_pending_analysis", lambda db: 7)
+    out = client.post("/api/sources/refresh").json()
+    assert out["refreshed"] is False and out["matching"]["analyzed"] == 5 and out["pending_analysis"] == 7
+    assert len(calls) == 1 and calls[0] is not None  # bounded in time

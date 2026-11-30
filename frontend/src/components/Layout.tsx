@@ -130,7 +130,9 @@ function RefreshStatus({ data, checking, error }: ReturnType<typeof useAutoRefre
   let text: string | null = null;
   if (checking) {
     const left = data?.remaining ? ` (${data.remaining} left)` : "";
-    text = `Checking employers for new jobs${left}…`;
+    text = data?.refreshed === false && data.pending_analysis > 0
+      ? `Analyzing ${data.pending_analysis} new jobs…`
+      : `Checking employers for new jobs${left}…`;
   } else if (error) {
     text = "Couldn't check for new jobs just now";
   } else if (data?.last_checked_at) {

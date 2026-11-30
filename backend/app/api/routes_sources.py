@@ -26,7 +26,7 @@ from app.core.security import UnsafeURLError, validate_public_url
 from app.core.text import normalize_company
 from app.core.timeutil import utcnow
 from app.db import session_scope
-from app.models import CollectionRun, Company, JobSource
+from app.models import CollectionRun, Company, JobPosting, JobSource
 from app.services.starter import ensure_starter_watchlist
 from app.workers.jobs import delivery_tick, matching_tick
 
@@ -315,7 +315,12 @@ async def refresh_sources(db: DB, user: AdminUser) -> dict[str, Any]:
     db.rollback()  # release the read transaction before the long-running work below
     out: dict[str, Any] = {"starter_added": starter_added, "refreshed": bool(stale), "sources": 0, "failed": 0,
                            "new_jobs": 0, "remaining": 0}
-    if stale:
+    if not stale and _pending_analysis(db):
+        # Nothing to poll, but a large first collection left postings unanalyzed: keep working through them.
+        deadline = time.monotonic() + settings.tick_budget_seconds
+        out["matching"] = await run_in_threadpool(lambda: matching_tick(deadline=deadline))
+        db.rollback()
+    elif stale:
         batch = stale[:settings.tick_max_sources]
         t0 = time.monotonic()
         results = await collect_sources(batch, deadline=t0 + settings.collect_budget_seconds)
@@ -325,10 +330,16 @@ async def refresh_sources(db: DB, user: AdminUser) -> dict[str, Any]:
         out.update(sources=len(results), failed=sum(1 for r in results if r.status == "failed"),
                    new_jobs=sum(r.stats.new for r in results if r.stats),
                    remaining=len(stale) - len(results))
+    out["pending_analysis"] = _pending_analysis(db)
     out["last_checked_at"] = _iso(db.scalar(select(func.max(JobSource.last_success_at))))
     out["sources_total"] = db.scalar(select(func.count()).select_from(JobSource).where(
         JobSource.enabled.is_(True), JobSource.kind.notin_(("manual", "demo")))) or 0
     return out
+
+
+def _pending_analysis(db: DB) -> int:
+    return db.scalar(select(func.count()).select_from(JobPosting).where(
+        JobPosting.analysis_status == "pending", JobPosting.status == "open")) or 0
 
 
 def _seed_starter() -> int:
