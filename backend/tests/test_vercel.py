@@ -210,3 +210,20 @@ def test_vercel_json_crons_fit_the_free_plan() -> None:
     for cron in cfg["crons"]:
         minute, hour, *_ = cron["schedule"].split()
         assert minute.isdigit() and hour.isdigit(), cron
+
+
+def test_spa_serving_never_answers_a_missing_script_with_the_page(engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    """An old tab asking for a script from a previous deployment must get a 404, not HTML (blank screen)."""
+    import app.main as main_mod
+
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text("<html>app</html>")
+    (tmp_path / "assets" / "index-abc.js").write_text("console.log(1)")
+    monkeypatch.setattr(main_mod, "FRONTEND_DIST", tmp_path)
+    with TestClient(create_app(start_scheduler=False)) as c:
+        page = c.get("/jobs/12")
+        assert page.status_code == 200 and "app" in page.text and page.headers["cache-control"] == "no-cache"
+        js = c.get("/assets/index-abc.js")
+        assert js.status_code == 200 and "immutable" in js.headers["cache-control"]
+        assert c.get("/assets/index-old.js").status_code == 404
+        assert c.get("/radar-old.svg").status_code == 404

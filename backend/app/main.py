@@ -82,8 +82,16 @@ def create_app(*, start_scheduler: bool | None = None) -> FastAPI:
                 return JSONResponse({"detail": "Not found"}, status_code=404)
             target = (FRONTEND_DIST / full_path).resolve()
             if full_path and target.is_file() and FRONTEND_DIST in target.parents:
-                return FileResponse(target)
-            return FileResponse(FRONTEND_DIST / "index.html")
+                # Build files carry a content hash in their name, so they can be cached for good.
+                immutable = full_path.startswith("assets/")
+                return FileResponse(target, headers={"Cache-Control": "public, max-age=31536000, immutable"}
+                                    if immutable else None)
+            if full_path.startswith("assets/") or "." in full_path.rsplit("/", 1)[-1]:
+                # A missing file (e.g. a script from an older deployment) must not be answered with the
+                # page itself: the browser would try to run HTML as JavaScript and show a blank screen.
+                return JSONResponse({"detail": "Not found"}, status_code=404)
+            # Always revalidate the page so a new deployment's script names are picked up immediately.
+            return FileResponse(FRONTEND_DIST / "index.html", headers={"Cache-Control": "no-cache"})
 
     return app
 

@@ -13,7 +13,8 @@ export default defineConfig({
       "/api": { target: "http://127.0.0.1:8000", changeOrigin: false, timeout: 0, proxyTimeout: 0 },
     },
   },
-  build: { outDir: "dist", emptyOutDir: true, sourcemap: false },
+  // Run on older phones and browsers too (Safari 14 / iOS 14, Chrome 87), not only the newest ones.
+  build: { outDir: "dist", emptyOutDir: true, sourcemap: false, target: ["es2020", "chrome87", "edge88", "firefox78", "safari14"] },
   test: {
     environment: "jsdom",
     globals: true,

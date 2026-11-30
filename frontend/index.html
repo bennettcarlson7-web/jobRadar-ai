@@ -8,7 +8,16 @@
     <title>JobRadar AI</title>
   </head>
   <body>
-    <div id="root"></div>
+    <!-- Shown until the app starts, so the page is never blank. React replaces it on mount. -->
+    <div id="root">
+      <div id="boot" style="font-family: system-ui, sans-serif; max-width: 28rem; margin: 20vh auto; padding: 0 16px; text-align: center; color: #475569">
+        <p id="boot-msg">Loading JobRadar…</p>
+      </div>
+    </div>
+    <noscript>
+      <p style="font-family: system-ui, sans-serif; text-align: center">JobRadar needs JavaScript. Please enable it and reload.</p>
+    </noscript>
+    <script src="/boot.js"></script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
