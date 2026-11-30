@@ -15,6 +15,7 @@ os.environ.update({
     "JOBRADAR_LLM_PROVIDER": "none",
     "JOBRADAR_AUTH_MODE": "local",
     "JOBRADAR_LOG_LEVEL": "WARNING",
+    "JOBRADAR_STARTER_WATCHLIST": "false",
 })
 
 import pytest  # noqa: E402

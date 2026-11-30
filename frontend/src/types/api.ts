@@ -543,3 +543,14 @@ export interface SourceRun {
   duration_ms: number | null;
   error: string | null;
 }
+
+export interface RefreshResult {
+  starter_added: number;
+  refreshed: boolean;
+  sources: number;
+  failed: number;
+  new_jobs: number;
+  remaining: number;
+  sources_total: number;
+  last_checked_at: string | null;
+}

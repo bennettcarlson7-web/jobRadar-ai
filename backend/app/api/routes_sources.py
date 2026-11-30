@@ -5,11 +5,12 @@ import csv
 import io
 import json
 import time
+from datetime import datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 from starlette.concurrency import run_in_threadpool
@@ -23,7 +24,10 @@ from app.collectors.runner import collect_sources
 from app.core.config import get_settings
 from app.core.security import UnsafeURLError, validate_public_url
 from app.core.text import normalize_company
+from app.core.timeutil import utcnow
+from app.db import session_scope
 from app.models import CollectionRun, Company, JobSource
+from app.services.starter import ensure_starter_watchlist
 from app.workers.jobs import delivery_tick, matching_tick
 
 router = APIRouter(tags=["watchlist"])
@@ -293,6 +297,47 @@ async def run_all_sources(db: DB, user: AdminUser) -> dict[str, Any]:
     delivery = await run_in_threadpool(delivery_tick)
     return {"sources": len(results), "failed": sum(1 for r in results if r.status == "failed"),
             "remaining": max(0, len(ids) - len(batch)), "matching": matching, "delivery": delivery}
+
+
+@router.post("/sources/refresh")
+async def refresh_sources(db: DB, user: AdminUser) -> dict[str, Any]:
+    """Called when the app opens: fill an empty watchlist with the starter employers, then poll every
+    source not checked within `auto_refresh_minutes`, oldest first. Bounded in time; when sources are
+    left over (`remaining` > 0) the client calls again. Leases stop two open tabs polling one source."""
+    settings = get_settings()
+    starter_added = await run_in_threadpool(_seed_starter)
+    now = utcnow()
+    cutoff = now - timedelta(minutes=settings.auto_refresh_minutes)
+    stale = list(db.scalars(
+        select(JobSource.id).where(JobSource.enabled.is_(True), JobSource.kind.notin_(("manual", "demo")),
+                                   or_(JobSource.last_attempt_at.is_(None), JobSource.last_attempt_at < cutoff))
+        .order_by(JobSource.last_attempt_at.is_not(None), JobSource.last_attempt_at)))
+    db.rollback()  # release the read transaction before the long-running work below
+    out: dict[str, Any] = {"starter_added": starter_added, "refreshed": bool(stale), "sources": 0, "failed": 0,
+                           "new_jobs": 0, "remaining": 0}
+    if stale:
+        batch = stale[:settings.tick_max_sources]
+        t0 = time.monotonic()
+        results = await collect_sources(batch, deadline=t0 + settings.collect_budget_seconds)
+        deadline = t0 + settings.tick_budget_seconds
+        out["matching"] = await run_in_threadpool(lambda: matching_tick(deadline=deadline))
+        await run_in_threadpool(delivery_tick)
+        out.update(sources=len(results), failed=sum(1 for r in results if r.status == "failed"),
+                   new_jobs=sum(r.stats.new for r in results if r.stats),
+                   remaining=len(stale) - len(results))
+    out["last_checked_at"] = _iso(db.scalar(select(func.max(JobSource.last_success_at))))
+    out["sources_total"] = db.scalar(select(func.count()).select_from(JobSource).where(
+        JobSource.enabled.is_(True), JobSource.kind.notin_(("manual", "demo")))) or 0
+    return out
+
+
+def _seed_starter() -> int:
+    with session_scope() as s:
+        return ensure_starter_watchlist(s)
+
+
+def _iso(dt: datetime | None) -> str | None:
+    return dt.isoformat() if dt else None
 
 
 @router.post("/sources/{source_id}/run")

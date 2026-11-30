@@ -3,6 +3,8 @@ import { NavLink, Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useCandidate } from "../hooks/useCandidate";
 import { useEventStream } from "../hooks/useEventStream";
+import { useAutoRefresh } from "../hooks/useAutoRefresh";
+import { relativeTime } from "../services/format";
 import { api } from "../services/api";
 import type { Me } from "../types/api";
 import { cx } from "./ui";
@@ -24,6 +26,7 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
   const { candidates, candidateId, setCandidateId } = useCandidate();
   const { state, toasts } = useEventStream(true);
   const [open, setOpen] = useState(false);
+  const refresh = useAutoRefresh(me.is_admin);
   const alerts = useQuery({
     queryKey: ["alerts", candidateId, "unread"],
     queryFn: () => api.get<{ unread: number }>(`/candidates/${candidateId}/alerts?unread_only=true&limit=200`),
@@ -84,7 +87,9 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
           <button className="focus-ring rounded-md p-1 md:hidden" aria-label="Open menu" onClick={() => setOpen(true)}>
             ☰
           </button>
-          <div className="flex-1" />
+          <div className="min-w-0 flex-1">
+            <RefreshStatus {...refresh} />
+          </div>
           {candidates.length > 0 ? (
             <label className="flex items-center gap-2 text-sm">
               <span className="hidden text-slate-500 sm:inline">Candidate</span>
@@ -118,5 +123,24 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
         ))}
       </div>
     </div>
+  );
+}
+
+function RefreshStatus({ data, checking, error }: ReturnType<typeof useAutoRefresh>) {
+  let text: string | null = null;
+  if (checking) {
+    const left = data?.remaining ? ` (${data.remaining} left)` : "";
+    text = `Checking employers for new jobs${left}…`;
+  } else if (error) {
+    text = "Couldn't check for new jobs just now";
+  } else if (data?.last_checked_at) {
+    text = `${data.sources_total} employers · checked ${relativeTime(data.last_checked_at)}`;
+  }
+  if (!text) return null;
+  return (
+    <Link to="/watchlist" className="flex items-center gap-2 truncate text-xs text-slate-500 hover:text-brand-600" aria-live="polite">
+      <span className={cx("h-2 w-2 shrink-0 rounded-full", checking ? "animate-pulse bg-amber-400" : error ? "bg-rose-500" : "bg-emerald-500")} />
+      <span className="truncate">{text}</span>
+    </Link>
   );
 }

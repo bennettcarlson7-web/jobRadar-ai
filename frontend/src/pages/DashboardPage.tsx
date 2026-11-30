@@ -6,7 +6,6 @@ import { useCandidate } from "../hooks/useCandidate";
 import { Badge, Card, Empty, ErrorState, Loading, Notice, PageHeader } from "../components/ui";
 import { Bar, MetricTile } from "../components/badges";
 import { JobCard } from "../components/JobCard";
-import { NeedCandidate } from "../components/NeedCandidate";
 
 export function DashboardPage() {
   const { candidateId, candidate, isLoading } = useCandidate();
@@ -24,7 +23,7 @@ export function DashboardPage() {
   const health = useQuery({ queryKey: ["health"], queryFn: () => api.get<Health>("/system/health"), refetchInterval: 60_000 });
 
   if (isLoading) return <Loading />;
-  if (candidateId == null) return <NeedCandidate />;
+  if (candidateId == null) return <LatestJobs />;
 
   const failing = (health.data?.sources.by_status.failing ?? 0) + (health.data?.sources.by_status.degraded ?? 0);
   const elig = dash.data?.eligibility;
@@ -129,5 +128,70 @@ export function DashboardPage() {
         </Card>
       </div>
     </div>
+  );
+}
+
+/** Dashboard before any profile exists: the newest jobs from watched employers, no scoring. */
+function LatestJobs() {
+  const latest = useQuery({
+    queryKey: ["jobs", null, "latest"],
+    queryFn: () => api.get<FeedResponse>("/jobs?sort=published&limit=10"),
+  });
+  const today = useQuery({
+    queryKey: ["jobs", null, "today"],
+    queryFn: () => api.get<FeedResponse>("/jobs?sort=published&freshness_hours=24&limit=1"),
+  });
+  return (
+    <div className="space-y-5">
+      <PageHeader title="Dashboard" subtitle="The newest jobs from watched employers" />
+      <Notice>
+        No profile needed to browse: JobRadar checks employers automatically and lists their newest jobs.{" "}
+        <Link to="/candidates" className="font-medium underline">
+          Create a profile
+        </Link>{" "}
+        to see fit scores and eligibility and to get alerts. New here? Read{" "}
+        <Link to="/guide" className="font-medium underline">
+          How to use
+        </Link>
+        .
+      </Notice>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Stat label="Open jobs" value={latest.data?.total} />
+        <Stat label="Published or found in the last 24 hours" value={today.data?.total} />
+      </div>
+      <Card
+        title="Newest jobs"
+        action={
+          <Link to="/jobs" className="text-sm text-brand-600 hover:underline">
+            See all →
+          </Link>
+        }
+      >
+        {latest.isLoading ? (
+          <Loading label="Loading jobs…" />
+        ) : latest.error ? (
+          <ErrorState error={latest.error} onRetry={() => latest.refetch()} />
+        ) : latest.data?.items.length ? (
+          <div className="space-y-3">
+            {latest.data.items.map((j) => (
+              <JobCard key={j.id} job={j} />
+            ))}
+          </div>
+        ) : (
+          <Empty title="Jobs are on their way">
+            Watched employers are checked automatically. Their open roles appear here after the first check.
+          </Empty>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: number | undefined }) {
+  return (
+    <Card>
+      <div className="text-xs text-slate-500">{label}</div>
+      <div className="mt-1 text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">{value ?? "—"}</div>
+    </Card>
   );
 }

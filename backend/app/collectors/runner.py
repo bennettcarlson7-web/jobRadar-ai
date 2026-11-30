@@ -131,8 +131,9 @@ def _finish_run(source_id: int, run_id: int, jobs: list[NormalizedJob] | None, e
 
 
 async def collect_sources(source_ids: list[int] | None = None, *, force: bool = False,
-                          http: HttpClient | None = None) -> list[RunResult]:
-    """Poll the given sources (or every due source) with bounded concurrency."""
+                          http: HttpClient | None = None, deadline: float | None = None) -> list[RunResult]:
+    """Poll the given sources (or every due source) with bounded concurrency. No source starts after
+    `deadline` (a time.monotonic() value); those are skipped and stay due for the next call."""
     settings = get_settings()
     now = utcnow()
     if source_ids is None:
@@ -148,6 +149,8 @@ async def collect_sources(source_ids: list[int] | None = None, *, force: bool = 
 
     async def one(source_id: int) -> RunResult | None:
         async with sem:
+            if deadline is not None and time.monotonic() > deadline:
+                return None
             started = await asyncio.to_thread(_start_run, source_id, now, force)
             if started is None:
                 return None

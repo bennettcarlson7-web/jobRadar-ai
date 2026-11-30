@@ -72,6 +72,9 @@ class Settings(BaseSettings):
     # Upper bounds for one cron invocation, so it finishes inside the platform's function time limit.
     tick_max_sources: int = 40
     tick_budget_seconds: float = 240.0
+    collect_budget_seconds: float = 150.0  # no new source starts after this; leftovers stay due
+    starter_watchlist: bool = True  # an empty watchlist is filled with well-known employers once
+    auto_refresh_minutes: int = 60  # opening the app re-checks sources not polled for this long
 
     @property
     def on_vercel(self) -> bool:

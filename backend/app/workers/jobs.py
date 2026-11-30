@@ -12,6 +12,7 @@ from sqlalchemy import delete, exists, select, update
 from app.ai.providers import prune_cache
 from app.collectors.runner import collect_sources, due_source_ids
 from app.core import storage
+from app.core.config import get_settings
 from app.core.events import prune_events
 from app.core.timeutil import utcnow
 from app.db import session_factory, session_scope
@@ -31,7 +32,10 @@ def collection_tick(source_ids: list[int] | None = None, force: bool = False, *,
         if source_ids is None and max_sources is not None:
             with session_scope() as s:
                 source_ids = due_source_ids(s, utcnow())[:max_sources]
-        results = asyncio.run(collect_sources(source_ids, force=force)) if source_ids != [] else []
+        collect_deadline = None if deadline is None else min(
+            deadline, time.monotonic() + get_settings().collect_budget_seconds)
+        results = (asyncio.run(collect_sources(source_ids, force=force, deadline=collect_deadline))
+                   if source_ids != [] else [])
     except Exception:
         logger.exception("collection tick failed")
         results = []

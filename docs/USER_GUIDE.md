@@ -4,11 +4,13 @@ JobRadar AI watches the job boards of companies you choose and spots roles as so
 
 It **never applies or contacts employers for you**. You always apply yourself, on the employer's official page.
 
+**No setup needed to browse:** JobRadar starts with 28 well-known employers, such as Stripe, Airbnb, Spotify and Notion, and checks them automatically. The Dashboard and Live job feed list their newest jobs right away, with no profile or resume. You can remove any of these employers or add your own in the Employer watchlist. A profile adds fit scores, eligibility checks, alerts and tailored resumes.
+
 **Open:** https://job-radar-ai-delta.vercel.app. Sign in with your email and password. There is one admin account, and new sign-ups are closed.
 
 ---
 
-## First-time setup (about 15 minutes)
+## Personalize it (about 15 minutes)
 
 ### 1. Create your profile (**Profiles**)
 1. Click **New profile** and give it a label, for example "Backend roles".
@@ -49,6 +51,7 @@ It **never applies or contacts employers for you**. You always apply yourself, o
 ## Daily use
 
 ### When does it check?
+- **When you open the app**: any employer not checked in the last hour is checked. The top bar shows progress.
 - **Automatically once a day**, at 12:00 UTC (7 AM New York, 1 PM London).
 - **Whenever you like**: click **Check all now** on the Watchlist, or **Run now** for a single company.
 

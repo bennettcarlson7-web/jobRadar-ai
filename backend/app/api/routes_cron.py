@@ -15,6 +15,8 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Header, HTTPException
 
 from app.core.config import get_settings
+from app.db import session_scope
+from app.services.starter import ensure_starter_watchlist
 from app.workers.jobs import collection_tick, delivery_tick, maintenance_tick, retention_tick
 
 router = APIRouter(tags=["cron"], prefix="/cron")
@@ -36,10 +38,13 @@ Auth = Annotated[str | None, Header()]
 def cron_collect(authorization: Auth = None) -> dict[str, Any]:
     """Poll the sources that are due, match new postings, then send the resulting alerts."""
     _authorize(authorization)
+    with session_scope() as session:
+        starter_added = ensure_starter_watchlist(session)
     s = get_settings()
     deadline = time.monotonic() + s.tick_budget_seconds
     out = collection_tick(max_sources=s.tick_max_sources, deadline=deadline)
     out["delivery"] = delivery_tick()
+    out["starter_added"] = starter_added
     return out
 
 
