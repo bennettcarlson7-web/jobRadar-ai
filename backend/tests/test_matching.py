@@ -191,3 +191,16 @@ def test_no_alerts_for_baseline_jobs(db: Session, user: User) -> None:
     ingest(db, src, [job("1", published=NOW - timedelta(minutes=5))], NOW)
     process_pending(db, allow_llm=False)
     assert db.scalar(select(Alert)) is None
+
+
+def test_pending_posting_with_current_requirements_is_marked_done(db: Session) -> None:
+    """A concurrent run may write requirements while this posting is still 'pending'; it must not loop forever."""
+    src = make_source(db)
+    ingest(db, src, [job("1")], NOW)
+    process_pending(db, allow_llm=False)
+    p = db.scalars(select(JobPosting)).one()
+    assert p.analysis_status == "done" and p.requirements is not None
+    p.analysis_status = "pending"  # requirements are current, status was never updated
+    db.flush()
+    stats = process_pending(db, allow_llm=False)
+    assert stats["analyzed"] == 0 and p.analysis_status == "done"

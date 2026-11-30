@@ -553,6 +553,7 @@ export interface RefreshResult {
   remaining: number;
   sources_total: number;
   pending_analysis: number;
+  analysis_progress?: number;
   matching?: { analyzed: number; matched: number; alerts: number; failed: number };
   last_checked_at: string | null;
 }

@@ -315,7 +315,8 @@ async def refresh_sources(db: DB, user: AdminUser) -> dict[str, Any]:
     db.rollback()  # release the read transaction before the long-running work below
     out: dict[str, Any] = {"starter_added": starter_added, "refreshed": bool(stale), "sources": 0, "failed": 0,
                            "new_jobs": 0, "remaining": 0}
-    if not stale and _pending_analysis(db):
+    pending_before = _pending_analysis(db)
+    if not stale and pending_before:
         # Nothing to poll, but a large first collection left postings unanalyzed: keep working through them.
         deadline = time.monotonic() + settings.tick_budget_seconds
         out["matching"] = await run_in_threadpool(lambda: matching_tick(deadline=deadline))
@@ -331,6 +332,8 @@ async def refresh_sources(db: DB, user: AdminUser) -> dict[str, Any]:
                    new_jobs=sum(r.stats.new for r in results if r.stats),
                    remaining=len(stale) - len(results))
     out["pending_analysis"] = _pending_analysis(db)
+    # Clients keep calling only while the backlog actually shrinks (never loop on a stuck queue).
+    out["analysis_progress"] = max(0, pending_before - out["pending_analysis"]) if not stale else 0
     out["last_checked_at"] = _iso(db.scalar(select(func.max(JobSource.last_success_at))))
     out["sources_total"] = db.scalar(select(func.count()).select_from(JobSource).where(
         JobSource.enabled.is_(True), JobSource.kind.notin_(("manual", "demo")))) or 0

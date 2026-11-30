@@ -9,12 +9,10 @@ import type { RefreshResult } from "../types/api";
  * watchlist with well-known employers. Large first runs come back in parts (`remaining`), so keep calling
  * until nothing is left. Only admins may trigger collection; for anyone else this stays idle.
  */
-/** Sources left over, or an analysis backlog that the last call made progress on. */
+/** Sources left over, or an analysis backlog that the last call shrank. */
 export function hasMoreWork(d: RefreshResult | undefined): boolean {
   if (!d) return false;
-  const m = d.matching;
-  const progressed = m ? m.analyzed + m.matched + m.failed > 0 : false;
-  return d.remaining > 0 || (d.pending_analysis > 0 && progressed);
+  return d.remaining > 0 || (d.pending_analysis > 0 && (d.analysis_progress ?? 0) > 0);
 }
 
 export function useAutoRefresh(enabled: boolean) {

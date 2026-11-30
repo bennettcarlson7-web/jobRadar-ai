@@ -295,6 +295,8 @@ def process_pending(session: Session, *, limit: int = 300, allow_llm: bool = Tru
                 if p.requirements is None or p.analyzed_hash != p.content_hash or posting_ids is not None:
                     analyze_posting(session, p)
                     stats["analyzed"] += 1
+                else:
+                    p.analysis_status = "done"  # requirements already current (e.g. written by a concurrent run)
                 job_vec = embed_cached(session, [job_text(p, p.requirements)])[0]
                 for c in candidates:
                     m = match_one(session, p, c, facts[c.id], profile_vecs[c.id], job_vec, allow_llm=allow_llm)

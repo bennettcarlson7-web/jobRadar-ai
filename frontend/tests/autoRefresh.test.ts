@@ -11,11 +11,9 @@ describe("hasMoreWork", () => {
   it("continues while sources are left over", () => {
     expect(hasMoreWork({ ...base, remaining: 3 })).toBe(true);
   });
-  it("continues an analysis backlog only while it makes progress", () => {
-    const m = { analyzed: 10, matched: 10, alerts: 0, failed: 0 };
-    expect(hasMoreWork({ ...base, pending_analysis: 50, matching: m })).toBe(true);
-    expect(hasMoreWork({ ...base, pending_analysis: 50, matching: { ...m, analyzed: 0, matched: 0 } })).toBe(false);
-    expect(hasMoreWork({ ...base, pending_analysis: 50, matching: { ...m, analyzed: 0, matched: 0, failed: 3 } })).toBe(true);
+  it("continues an analysis backlog only while it shrinks", () => {
+    expect(hasMoreWork({ ...base, pending_analysis: 50, analysis_progress: 100 })).toBe(true);
+    expect(hasMoreWork({ ...base, pending_analysis: 50, analysis_progress: 0 })).toBe(false);
     expect(hasMoreWork({ ...base, pending_analysis: 50 })).toBe(false);
   });
   it("stops when everything is done", () => {
