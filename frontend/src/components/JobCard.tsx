@@ -31,7 +31,7 @@ export function JobCard({ job, timeZone, onBookmark, showScore = true, isNew = f
           >
             {job.title}
           </Link>
-          {isNew && <Badge tone="green">New</Badge>}
+          {isNew && <Badge tone="green" title="Found since your last visit">New</Badge>}
         </div>
         <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-400">
           {onCompany ? (
@@ -55,7 +55,10 @@ export function JobCard({ job, timeZone, onBookmark, showScore = true, isNew = f
         {skills.length > 0 && <p className="mt-1.5 text-sm text-slate-700 dark:text-slate-300">{skills.slice(0, 5).join(" · ")}</p>}
         <div className="mt-2 flex flex-wrap gap-1.5">
           {m && m.priority_label !== "low" && <PriorityBadge value={m.priority_label} />}
-          {job.freshness.discovery_class !== "baseline" && <DiscoveryBadge value={job.freshness.discovery_class} />}
+          {/* One "New" per card: the tag by the title already says it. */}
+          {job.freshness.discovery_class !== "baseline" && !(isNew && job.freshness.discovery_class.startsWith("new_")) && (
+            <DiscoveryBadge value={job.freshness.discovery_class} />
+          )}
           {m && m.eligibility !== "eligible" && <EligibilityBadge value={m.eligibility} />}
           {job.is_demo && <DemoBadge />}
           {job.status === "closed" && <Badge tone="red">Closed</Badge>}
