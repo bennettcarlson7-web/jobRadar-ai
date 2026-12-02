@@ -151,6 +151,12 @@ export function GuidePage() {
 
       <Card title="Tips">
         <ul className="list-disc space-y-1 pl-5">
+          <li>
+            Jobs found since your last visit carry a green <B>New</B> tag. Click{" "}
+            <B>N new since your last visit</B> above the list to see only those.
+          </li>
+          <li>Press <B>/</B> to jump to the search box. Click a company name to see only that company's jobs.</li>
+          <li>The feed remembers your search, filters and page, so Back from a job returns to the same spot.</li>
           <li>After editing your profile, click <B>Re-run matching</B> to update the scores.</li>
           <li>Keep exclusions short. Any excluded company or technology makes a job ineligible.</li>
           <li>Click <B>Check all now</B> before a job-hunting session so the feed is fresh.</li>

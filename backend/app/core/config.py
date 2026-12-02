@@ -27,7 +27,7 @@ class Settings(BaseSettings):
 
     # Auth: "local" = single implicit user, allowed only when bound to loopback.
     auth_mode: Literal["local", "password"] = "local"
-    session_days: int = 14
+    session_days: int = 60  # stay signed in on your own devices; "Sign out" ends it early
     cookie_secure: bool = False
 
     # Background work

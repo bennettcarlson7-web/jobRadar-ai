@@ -9,15 +9,16 @@ import { api } from "../services/api";
 import type { Me } from "../types/api";
 import { cx } from "./ui";
 
+// `profile`: only useful once a candidate profile exists, so hidden until then to keep the menu short.
 const NAV = [
   { to: "/", label: "Dashboard", icon: "◎" },
   { to: "/jobs", label: "Live job feed", icon: "≋" },
-  { to: "/applications", label: "Applications", icon: "▤" },
-  { to: "/resumes", label: "Resumes", icon: "❏" },
+  { to: "/applications", label: "Applications", icon: "▤", profile: true },
+  { to: "/resumes", label: "Resumes", icon: "❏", profile: true },
   { to: "/candidates", label: "Profiles", icon: "☺" },
   { to: "/watchlist", label: "Employer watchlist", icon: "⌂" },
-  { to: "/notifications", label: "Notifications", icon: "✉" },
-  { to: "/analytics", label: "Analytics", icon: "▥" },
+  { to: "/notifications", label: "Notifications", icon: "✉", profile: true },
+  { to: "/analytics", label: "Analytics", icon: "▥", profile: true },
   { to: "/settings", label: "Settings & health", icon: "⚙" },
   { to: "/guide", label: "How to use", icon: "?" },
 ];
@@ -47,7 +48,7 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
           <span className="font-semibold text-slate-900 dark:text-white">JobRadar AI</span>
         </Link>
         <nav className="space-y-0.5" aria-label="Main">
-          {NAV.map((n) => (
+          {NAV.filter((n) => !n.profile || candidates.length > 0).map((n) => (
             <NavLink
               key={n.to}
               to={n.to}
@@ -77,7 +78,26 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
             />
             {state === "live" ? "Live updates on" : state === "connecting" ? "Connecting…" : "Live updates reconnecting"}
           </div>
-          <div className="mt-1 truncate">{me.auth_mode === "local" ? "Local mode (this computer only)" : me.email}</div>
+          {me.auth_mode === "local" ? (
+            <div className="mt-1 truncate">Local mode (this computer only)</div>
+          ) : (
+            <div className="mt-1 flex items-center gap-2">
+              <span className="min-w-0 flex-1 truncate" title={me.email}>{me.email}</span>
+              <button
+                type="button"
+                className="focus-ring shrink-0 rounded text-slate-500 hover:text-brand-600 hover:underline"
+                onClick={async () => {
+                  try {
+                    await api.post("/auth/logout");
+                  } finally {
+                    window.location.assign("/");
+                  }
+                }}
+              >
+                Sign out
+              </button>
+            </div>
+          )}
         </div>
       </aside>
       {open && <div className="fixed inset-0 z-20 bg-black/30 md:hidden" onClick={() => setOpen(false)} />}

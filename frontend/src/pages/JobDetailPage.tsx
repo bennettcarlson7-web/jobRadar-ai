@@ -1,4 +1,4 @@
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../services/api";
 import type { JobDetail, Material } from "../types/api";
@@ -35,7 +35,9 @@ export function JobDetailPage() {
   const { id } = useParams();
   const nav = useNavigate();
   const qc = useQueryClient();
-  const { candidateId, candidate } = useCandidate();
+  const { candidateId, candidate, candidates } = useCandidate();
+  // Came here from the feed: go back to it with its filters, page and scroll position intact.
+  const cameFromApp = useLocation().key !== "default";
   const tz = candidate?.timezone;
   const job = useQuery({
     queryKey: ["job", id, candidateId],
@@ -82,8 +84,16 @@ export function JobDetailPage() {
 
   return (
     <div className="space-y-4">
-      <Link to="/jobs" className="text-sm text-brand-600 hover:underline">
-        ← Back to feed
+      <Link
+        to="/jobs"
+        className="text-sm text-brand-600 hover:underline"
+        onClick={(e) => {
+          if (!cameFromApp) return;
+          e.preventDefault();
+          nav(-1);
+        }}
+      >
+        ← Back
       </Link>
 
       <Card>
@@ -157,7 +167,18 @@ export function JobDetailPage() {
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
           {candidateId == null ? (
-            <Notice>Select a candidate to see match analysis.</Notice>
+            <Notice>
+              {candidates.length ? (
+                "Select a candidate at the top to see how well this job fits."
+              ) : (
+                <>
+                  <Link to="/candidates" className="font-medium underline">
+                    Create a profile
+                  </Link>{" "}
+                  to see how well this job fits you and whether you're eligible.
+                </>
+              )}
+            </Notice>
           ) : !m ? (
             <Card title="Match analysis">
               <p className="text-sm text-slate-500">This job has not been matched for this candidate yet.</p>

@@ -4,12 +4,16 @@ import { formatSalary, placeLine } from "../services/format";
 import { Badge } from "./ui";
 import { DemoBadge, DiscoveryBadge, EligibilityBadge, FitScore, FreshnessLine, PriorityBadge } from "./badges";
 
-export function JobCard({ job, timeZone, onBookmark, showScore = true }: {
+export function JobCard({ job, timeZone, onBookmark, showScore = true, isNew = false, onCompany }: {
   job: FeedItem;
   timeZone?: string;
   onBookmark?: (job: FeedItem) => void;
   /** Off when there is no profile to score against, so an empty score isn't shown. */
   showScore?: boolean;
+  /** Found since the previous visit. */
+  isNew?: boolean;
+  /** Clicking the company name shows only that employer's jobs. */
+  onCompany?: (name: string) => void;
 }) {
   const m = job.match;
   const salary = formatSalary(job.salary);
@@ -27,9 +31,22 @@ export function JobCard({ job, timeZone, onBookmark, showScore = true }: {
           >
             {job.title}
           </Link>
+          {isNew && <Badge tone="green">New</Badge>}
         </div>
         <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-400">
-          {job.company.name} · {placeLine(job.workplace_type, job.location)}
+          {onCompany ? (
+            <button
+              type="button"
+              title={`Show only ${job.company.name} jobs`}
+              className="focus-ring hover:text-brand-600 hover:underline"
+              onClick={() => onCompany(job.company.name)}
+            >
+              {job.company.name}
+            </button>
+          ) : (
+            job.company.name
+          )}{" "}
+          · {placeLine(job.workplace_type, job.location)}
         </p>
         <p className="mt-0.5 text-xs text-slate-500">
           <FreshnessLine f={job.freshness} timeZone={timeZone} />

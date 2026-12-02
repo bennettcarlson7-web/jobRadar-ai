@@ -91,6 +91,10 @@ Here you can see jobs discovered, applications per day, response, interview and 
 ---
 
 ## Tips
+- Jobs found since your last visit carry a green **New** tag. Click **N new since your last visit** above the list to see only those.
+- Press **/** to jump to the search box. Click a company name to see only that company's jobs.
+- The feed remembers your search, filters and page (they're in the address), so Back from a job returns to the same spot, and you can bookmark a search in your browser.
+- You stay signed in for 60 days. **Sign out** is at the bottom of the menu.
 - After editing your profile, click **Re-run matching** to update the scores.
 - Keep **Excluded technologies** and **Excluded companies** short. Anything listed there makes jobs ineligible.
 - Use **Check all now** when you're about to job-hunt, so the feed is fresh.

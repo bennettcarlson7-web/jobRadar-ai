@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../services/api";
 import type { FeedItem, FeedResponse, Health, SavedSearch } from "../types/api";
@@ -8,13 +8,16 @@ import {
   PAGE_SIZE,
   activeFilterCount,
   buildFeedQuery,
+  filtersFromParams,
+  filtersToParams,
   normalizeFilters,
   type FeedFilters,
   type SortKey,
 } from "../features/feedFilters";
 import { Button, Card, Empty, ErrorState, Field, InlineError, Input, Loading, Notice, PageHeader, Select, cx } from "../components/ui";
 import { JobCard } from "../components/JobCard";
-import { Link } from "react-router";
+import { Link, useNavigationType, useSearchParams } from "react-router";
+import { isNewSince, lastVisit } from "../services/lastVisit";
 import { ImportJobDialog } from "../features/ImportJob";
 
 const FRESHNESS = [1, 3, 6, 12, 24];
@@ -55,20 +58,48 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
 export function FeedPage() {
   const qc = useQueryClient();
   const { candidateId, candidate, isLoading } = useCandidate();
-  const [filters, setFilters] = useState<FeedFilters>(DEFAULT_FILTERS);
-  const [page, setPage] = useState(0);
+  // Filters and page live in the address, so Back from a job returns to the same list.
+  const [params, setParams] = useSearchParams();
+  const { filters, page } = filtersFromParams(params);
   const [showMore, setShowMore] = useState(false);
   const [searchName, setSearchName] = useState("");
   const [importOpen, setImportOpen] = useState(false);
-  const set = (patch: Partial<FeedFilters>) => {
-    setFilters((f) => ({ ...f, ...patch }));
-    setPage(0);
+  const since = lastVisit();
+  const set = (patch: Partial<FeedFilters>) =>
+    setParams((prev) => filtersToParams({ ...filtersFromParams(prev).filters, ...patch }), { replace: true });
+  const setFilters = (f: FeedFilters) => setParams(filtersToParams(f), { replace: true });
+  const setPage = (n: number) => {
+    setParams((prev) => filtersToParams(filtersFromParams(prev).filters, n));
+    window.scrollTo({ top: 0 });
   };
+
+  // Search as you type, without a request per keystroke.
+  const [query, setQuery] = useState(filters.q);
+  useEffect(() => setQuery(filters.q), [filters.q]);
+  useEffect(() => {
+    if (query === filters.q) return;
+    const t = window.setTimeout(() => set({ q: query }), 300);
+    return () => window.clearTimeout(t);
+  }, [query]);
+
+  // Press "/" anywhere on the feed to jump to the search box.
+  const searchRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (el && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName))) return;
+      e.preventDefault();
+      searchRef.current?.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // Without a profile there is nothing to score against: show the newest jobs instead.
   const hasProfile = candidateId != null;
   const sort: SortKey = !hasProfile && (filters.sort === "priority" || filters.sort === "fit") ? "published" : filters.sort;
-  const path = `/jobs${buildFeedQuery({ ...filters, sort }, candidateId, page)}`;
+  const path = `/jobs${buildFeedQuery({ ...filters, sort }, candidateId, page, undefined, since)}`;
   const feed = useQuery({
     queryKey: ["jobs", candidateId, path],
     queryFn: () => api.get<FeedResponse>(path),
@@ -77,6 +108,33 @@ export function FeedPage() {
   });
   const health = useQuery({ queryKey: ["health"], queryFn: () => api.get<Health>("/system/health") });
   const remoteUsOnly = health.data?.mode.job_scope === "remote_us";
+
+  // Coming Back to the feed returns to the same spot in the list.
+  const scrollKey = `jobradar.feedScroll:${params.toString()}`;
+  const cameBack = useNavigationType() === "POP";
+  const restored = useRef(false);
+  useEffect(() => {
+    const save = () => {
+      try {
+        sessionStorage.setItem(scrollKey, String(Math.round(window.scrollY)));
+      } catch {
+        /* storage unavailable */
+      }
+    };
+    window.addEventListener("scroll", save, { passive: true });
+    return () => window.removeEventListener("scroll", save);
+  }, [scrollKey]);
+  useEffect(() => {
+    if (restored.current || !feed.data) return;
+    restored.current = true;
+    if (!cameBack) return;
+    try {
+      const y = Number(sessionStorage.getItem(scrollKey));
+      if (y > 0) window.requestAnimationFrame(() => window.scrollTo({ top: y }));
+    } catch {
+      /* storage unavailable */
+    }
+  }, [feed.data, cameBack, scrollKey]);
   const saved = useQuery({
     queryKey: ["saved-searches", candidateId],
     queryFn: () => api.get<SavedSearch[]>(`/candidates/${candidateId}/saved-searches`),
@@ -129,10 +187,11 @@ export function FeedPage() {
         <div className="flex flex-wrap items-end gap-3">
           <Field label="Search" className="min-w-48 flex-1">
             <Input
+              ref={searchRef}
               type="search"
-              placeholder="Skill, job title or company"
-              value={filters.q}
-              onChange={(e) => set({ q: e.target.value })}
+              placeholder="Skill, job title or company   ( / )"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
             />
           </Field>
           <Field label="Sort by" className="w-44">
@@ -243,10 +302,7 @@ export function FeedPage() {
                 <button
                   type="button"
                   className="px-2.5 py-0.5 text-xs hover:text-brand-600"
-                  onClick={() => {
-                    setFilters(normalizeFilters(s.filters));
-                    setPage(0);
-                  }}
+                  onClick={() => setFilters(normalizeFilters(s.filters))}
                 >
                   {s.name}
                 </button>
@@ -288,10 +344,25 @@ export function FeedPage() {
         <InlineError error={save.error ?? bookmark.error} />
       </Card>
 
-      <div className="flex items-center justify-between text-sm text-slate-500">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-500">
         <span aria-live="polite">
-          {feed.data ? `${total} job${total === 1 ? "" : "s"}` : ""}
+          {feed.data ? `${total} ${filters.newOnly ? "new " : ""}job${total === 1 ? "" : "s"}` : ""}
           {feed.isFetching && !feed.isLoading ? " · refreshing…" : ""}
+          {filters.newOnly ? (
+            <>
+              {" since your last visit · "}
+              <button type="button" className="text-brand-600 hover:underline" onClick={() => set({ newOnly: false })}>
+                Show all
+              </button>
+            </>
+          ) : feed.data?.new_count ? (
+            <>
+              {" · "}
+              <button type="button" className="font-medium text-emerald-700 hover:underline dark:text-emerald-400" onClick={() => set({ newOnly: true })}>
+                {feed.data.new_count} new since your last visit
+              </button>
+            </>
+          ) : null}
         </span>
         {feed.data && feed.data.pending_analysis > 0 && <span>{feed.data.pending_analysis} jobs still being analyzed</span>}
       </div>
@@ -303,12 +374,22 @@ export function FeedPage() {
       ) : feed.data && feed.data.items.length ? (
         <div className="space-y-3">
           {feed.data.items.map((j) => (
-            <JobCard key={j.id} job={j} timeZone={candidate?.timezone} onBookmark={hasProfile ? (job) => bookmark.mutate(job) : undefined} showScore={hasProfile} />
+            <JobCard
+              key={j.id}
+              job={j}
+              timeZone={candidate?.timezone}
+              onBookmark={hasProfile ? (job) => bookmark.mutate(job) : undefined}
+              showScore={hasProfile}
+              isNew={isNewSince(j.freshness.first_seen_at, since)}
+              onCompany={(name) => set({ q: name })}
+            />
           ))}
         </div>
       ) : (
-        <Empty title={nActive ? "No jobs match these filters" : "No jobs yet"}>
-          {nActive
+        <Empty title={filters.newOnly ? "Nothing new since your last visit" : nActive ? "No jobs match these filters" : "No jobs yet"}>
+          {filters.newOnly
+            ? "New roles appear here as watched employers publish them."
+            : nActive
             ? "Try a wider freshness window or fewer filters."
             : "Watched employers' open roles appear here after their first check. That happens automatically, or use Check all now on the Employer watchlist."}
         </Empty>
@@ -316,13 +397,13 @@ export function FeedPage() {
 
       {pages > 1 && (
         <div className="flex items-center justify-center gap-3 text-sm">
-          <Button size="sm" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
+          <Button size="sm" disabled={page === 0} onClick={() => setPage(page - 1)}>
             ← Previous
           </Button>
           <span className="tabular-nums text-slate-500">
             Page {page + 1} of {pages}
           </span>
-          <Button size="sm" disabled={page + 1 >= pages} onClick={() => setPage((p) => p + 1)}>
+          <Button size="sm" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>
             Next →
           </Button>
         </div>

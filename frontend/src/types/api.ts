@@ -95,6 +95,8 @@ export interface FeedResponse {
   offset: number;
   generated_at: ISO;
   pending_analysis: number;
+  /** Jobs first seen after `count_new_since`, when that was sent. */
+  new_count?: number | null;
 }
 
 export interface EligibilityCheck {

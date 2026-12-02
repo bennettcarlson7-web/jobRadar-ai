@@ -1,7 +1,7 @@
 """Live job feed, job detail with match analysis, manual imports and per-candidate job actions."""
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
@@ -33,6 +33,11 @@ from app.models import (
 router = APIRouter(tags=["jobs"])
 
 
+def _aware(value: datetime) -> datetime:
+    """Treat a time sent without a zone as UTC (the column refuses naive values)."""
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
 @router.get("/jobs")
 def feed(
     db: DB, user: CurrentUser,
@@ -54,6 +59,8 @@ def feed(
     include_unknown_salary: bool = True,
     bookmarked: bool = False,
     discovery: Annotated[list[str] | None, Query()] = None,
+    since: datetime | None = None,
+    count_new_since: datetime | None = None,
     sort: Literal["priority", "fit", "published", "discovered"] = "priority",
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -112,6 +119,14 @@ def feed(
                      or_(JobPosting.salary_interval.is_(None), JobPosting.salary_interval == "year"))
         stmt = stmt.where(or_(known, JobPosting.salary_min.is_(None)) if include_unknown_salary else known)
 
+    # "New since your last visit": the count is taken before `since` narrows the list, so the chip can show it.
+    new_count = None
+    if count_new_since is not None:
+        new_count = db.scalar(select(func.count()).select_from(
+            stmt.where(JobPosting.first_seen_at > _aware(count_new_since)).subquery())) or 0
+    if since is not None:
+        stmt = stmt.where(JobPosting.first_seen_at > _aware(since))
+
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     order: list[Any] = {
         "priority": [JobMatch.priority_score.desc().nulls_last(), JobPosting.first_seen_at.desc()],
@@ -132,6 +147,7 @@ def feed(
             "missing_required": m.missing_required[:5], "bookmarked": m.bookmarked, "stage": m.stage}
         items.append(item)
     return {"total": total, "items": items, "limit": limit, "offset": offset, "generated_at": now.isoformat(),
+            "new_count": new_count,
             "pending_analysis": db.scalar(select(func.count()).select_from(JobPosting).where(
                 *awaiting_analysis())) or 0}
 

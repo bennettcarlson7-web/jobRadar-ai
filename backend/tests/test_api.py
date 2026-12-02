@@ -197,3 +197,22 @@ def test_migrations_match_models(tmp_path) -> None:  # type: ignore[no-untyped-d
         diff = compare_metadata(MigrationContext.configure(conn), Base.metadata)
     eng.dispose()
     assert diff == []
+
+
+def test_feed_new_since_last_visit(client: TestClient, seeded: dict) -> None:  # type: ignore[type-arg]
+    from datetime import UTC, datetime
+
+    cid = seeded["candidate_id"]
+    last_visit = datetime.now(UTC).isoformat()
+    before = client.get("/api/jobs", params={"candidate_id": cid, "count_new_since": last_visit}).json()
+    assert before["new_count"] == 0 and before["total"] > 0
+    assert client.get("/api/jobs", params={"candidate_id": cid}).json()["new_count"] is None
+
+    client.post("/api/demo/simulate", json={"action": "new"})
+    after = client.get("/api/jobs", params={"candidate_id": cid, "count_new_since": last_visit}).json()
+    assert after["new_count"] == 1 and after["total"] == before["total"] + 1
+    only_new = client.get("/api/jobs", params={"candidate_id": cid, "since": last_visit}).json()
+    assert only_new["total"] == 1
+    # A time without a zone is read as UTC.
+    naive = client.get("/api/jobs", params={"candidate_id": cid, "since": last_visit.replace("+00:00", "")}).json()
+    assert naive["total"] == 1
