@@ -466,7 +466,7 @@ def record_external(body: ExternalIn, actor: CurrentActor, db: DB) -> dict[str, 
 def reviews(actor: ReviewerActor, db: DB, state: Literal["pending", "done", "low_quality"] = "pending",
             limit: int = 200) -> list[dict[str, Any]]:
     q = (select(Application).join(Candidate, Candidate.id == Application.candidate_id)
-         .where(Application.organization_id == actor.org_id, Candidate.is_demo.is_(False)))
+         .where(Application.organization_id == actor.org_id))  # demo data is excluded from analytics only
     if state == "pending":
         q = q.where(Application.status == "awaiting_review")
     elif state == "low_quality":

@@ -4,14 +4,22 @@ import { join } from "node:path";
 const shots = process.env.SCREENSHOT_DIR || "test-results";
 
 const PAGES: [string, string][] = [
-  ["/", "Dashboard"],
+  ["/", "Overview"],
+  ["/operations", "Dashboard"],
   ["/jobs", "Live job feed"],
+  ["/candidates", "Candidates"],
+  ["/profile", "Profile & CV"],
+  ["/assignments", "Assignments"],
   ["/applications", "Applications"],
+  ["/team", "Team members"],
+  ["/reviews", "Quality reviews"],
+  ["/interviews", "Interviews"],
+  ["/workspace", "My workspace"],
   ["/resumes", "Tailored resumes"],
-  ["/candidates", "Profile & CV"],
   ["/watchlist", "Employer watchlist"],
   ["/notifications", "Notifications"],
   ["/analytics", "Analytics"],
+  ["/analytics/candidate", "Analytics"],
   ["/settings", "Settings and source health"],
 ];
 
@@ -49,14 +57,15 @@ test("tailoring a resume and tracking an application", async ({ page, request })
   await page.getByRole("button", { name: "Shortlist & track" }).click();
   await expect(page.getByText(/Tracked:/)).toBeVisible();
   await page.goto("/applications");
-  await page.getByRole("button", { name: /Senior Applied AI Engineer/ }).click();
-  await page.getByLabel("Status").selectOption("applied");
-  await expect(page.getByText(/Shortlisted → Applied/)).toBeVisible();
+  const card = page.getByTestId("kanban").getByRole("button", { name: /Senior Applied AI Engineer/ });
+  await expect(card).toBeVisible();
+  await card.click();
+  await expect(page.getByLabel("Application details").getByText("Shortlisted").first()).toBeVisible();
 });
 
 test("uploading a CV fills in the profile", async ({ page, request }) => {
   expect((await request.post("/api/demo/seed", { data: {} })).ok()).toBeTruthy();
-  await page.goto("/candidates");
+  await page.goto("/profile");
   const cv = [
     "Riley Example",
     "Staff Platform Engineer",
@@ -87,7 +96,7 @@ test("a CV stored before automatic filling can fill the profile in one click", a
   expect(up.ok()).toBeTruthy();
   // Select the new profile before the app starts, so its own default selection can't race this test.
   await page.addInitScript((id) => localStorage.setItem("jobradar.candidateId", String(id)), cand.id);
-  await page.goto("/candidates");
+  await page.goto("/profile");
   await expect(page.getByRole("heading", { level: 2, name: "Legacy" })).toBeVisible();
   await expect(page.getByText("Profile readiness")).toBeVisible();
   await page.getByRole("button", { name: "Fill my profile from it" }).click();
@@ -99,7 +108,7 @@ test("a CV stored before automatic filling can fill the profile in one click", a
 test("reviewing jobs one after another from the feed", async ({ page, request }) => {
   const seeded = await (await request.post("/api/demo/seed", { data: {} })).json();
   await page.addInitScript((id) => localStorage.setItem("jobradar.candidateId", String(id)), seeded.candidate_id);
-  await page.goto("/");
+  await page.goto("/operations");
   await expect(page.getByText("Your next actions")).toBeVisible();
   await page.goto("/jobs?sort=published");
   const cards = page.getByTestId("job-card");

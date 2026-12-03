@@ -7,39 +7,56 @@ import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { relativeTime } from "../services/format";
 import { api } from "../services/api";
 import type { Me } from "../types/api";
+import { useTeam } from "../hooks/useTeam";
 import { cx } from "./ui";
 
-// `profile`: only useful once a candidate profile exists, so hidden until then to keep the menu short.
+// Navigation per role. `key` must be in the server's nav list for the signed-in role (GET /api/team/me);
+// the server enforces every permission itself, this only hides what a role cannot use.
 const NAV = [
-  { to: "/", label: "Dashboard", icon: "◎" },
-  { to: "/jobs", label: "Live job feed", icon: "≋" },
-  { to: "/applications", label: "Applications", icon: "▤", profile: true },
-  { to: "/resumes", label: "Tailored resumes", icon: "❏", profile: true },
-  { to: "/candidates", label: "Profile & CV", icon: "☺" },
-  { to: "/watchlist", label: "Employer watchlist", icon: "⌂" },
-  { to: "/notifications", label: "Notifications", icon: "✉", profile: true },
-  { to: "/analytics", label: "Analytics", icon: "▥", profile: true },
-  { to: "/settings", label: "Settings & health", icon: "⚙" },
-  { to: "/guide", label: "How to use", icon: "?" },
+  // Manager
+  { key: "overview", to: "/", label: "Overview", icon: "◎" },
+  { key: "operations", to: "/operations", label: "Daily operations", icon: "☀" },
+  { key: "candidates", to: "/candidates", label: "Candidates", icon: "☺" },
+  { key: "opportunities", to: "/jobs", label: "Live opportunities", icon: "≋" },
+  { key: "assignments", to: "/assignments", label: "Assignments", icon: "⇄" },
+  { key: "applications", to: "/applications", label: "Applications", icon: "▤" },
+  { key: "team", to: "/team", label: "Team members", icon: "♟" },
+  { key: "reviews", to: "/reviews", label: "Quality reviews", icon: "✓" },
+  { key: "interviews", to: "/interviews", label: "Interviews", icon: "☏" },
+  { key: "analytics", to: "/analytics", label: "Analytics", icon: "▥" },
+  { key: "watchlist", to: "/watchlist", label: "Employer watchlist", icon: "⌂" },
+  // Bidder
+  { key: "workspace", to: "/workspace", label: "My workspace", icon: "◧" },
+  { key: "my-candidates", to: "/candidates", label: "Assigned candidates", icon: "☺" },
+  { key: "my-opportunities", to: "/opportunities", label: "My opportunities", icon: "≋" },
+  { key: "my-applications", to: "/my-applications", label: "My applications", icon: "▤" },
+  { key: "my-performance", to: "/performance", label: "My performance", icon: "▥" },
+  // Candidate account
+  { key: "my-profile", to: "/profile", label: "My profile", icon: "☺" },
+  // Everyone
+  { key: "notifications", to: "/notifications", label: "Notifications", icon: "✉" },
+  { key: "settings", to: "/settings", label: "Settings", icon: "⚙" },
+  { key: "*", to: "/guide", label: "How to use", icon: "?" },
 ];
 
 export function Layout({ me, children }: { me: Me; children: ReactNode }) {
   const { candidates, candidateId, setCandidateId } = useCandidate();
+  const team = useTeam();
   const { state, toasts } = useEventStream(true);
   const [open, setOpen] = useState(false);
-  const refresh = useAutoRefresh(me.is_admin);
+  const refresh = useAutoRefresh(team.role === "manager" || team.role === "bidder");
   const alerts = useQuery({
     queryKey: ["alerts", candidateId, "unread"],
     queryFn: () => api.get<{ unread: number }>(`/candidates/${candidateId}/alerts?unread_only=true&limit=200`),
     enabled: candidateId != null,
   });
-  const unread = alerts.data?.unread ?? 0;
+  const unread = (alerts.data?.unread ?? 0) + (team.me?.unread_notifications ?? 0);
 
   return (
     <div className="flex min-h-full">
       <aside
         className={cx(
-          "fixed inset-y-0 left-0 z-30 w-60 shrink-0 border-r border-slate-200 bg-white p-3 transition-transform dark:border-slate-800 dark:bg-slate-900 md:static md:translate-x-0",
+          "fixed inset-y-0 left-0 z-30 w-60 overflow-y-auto pb-20 shrink-0 border-r border-slate-200 bg-white p-3 transition-transform dark:border-slate-800 dark:bg-slate-900 md:static md:translate-x-0",
           open ? "translate-x-0" : "-translate-x-full",
         )}
       >
@@ -47,10 +64,16 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
           <img src="/radar.svg" alt="" className="h-6 w-6" />
           <span className="font-semibold text-slate-900 dark:text-white">JobRadar AI</span>
         </Link>
+        {team.me?.organization && (
+          <div className="mb-3 px-2 text-xs text-slate-500" data-testid="org-role">
+            <div className="truncate font-medium text-slate-700 dark:text-slate-300">{team.me.organization.name}</div>
+            <div className="capitalize">{team.role === "none" ? "No access" : team.role}</div>
+          </div>
+        )}
         <nav className="space-y-0.5" aria-label="Main">
-          {NAV.filter((n) => !n.profile || candidates.length > 0).map((n) => (
+          {NAV.filter((n) => n.key === "*" || team.can(n.key)).map((n) => (
             <NavLink
-              key={n.to}
+              key={n.key}
               to={n.to}
               end={n.to === "/"}
               onClick={() => setOpen(false)}
@@ -82,7 +105,7 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
             <div className="mt-1 truncate">Local mode (this computer only)</div>
           ) : (
             <div className="mt-1 flex items-center gap-2">
-              <span className="min-w-0 flex-1 truncate" title={me.email}>{me.email}</span>
+              <span className="min-w-0 flex-1 truncate" title={me.email}>{team.me?.user.display_name ?? me.email}</span>
               <button
                 type="button"
                 className="focus-ring shrink-0 rounded text-slate-500 hover:text-brand-600 hover:underline"
@@ -110,7 +133,7 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
           <div className="min-w-0 flex-1">
             <RefreshStatus {...refresh} />
           </div>
-          {candidates.length > 0 ? (
+          {team.role === "candidate" ? null : candidates.length > 0 ? (
             <label className="flex items-center gap-2 text-sm">
               <span className="hidden text-slate-500 sm:inline">Candidate</span>
               <select
@@ -127,12 +150,14 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
               </select>
             </label>
           ) : (
-            <Link to="/candidates" className="text-sm font-medium text-brand-600">
-              Upload your CV
-            </Link>
+            team.isManager && (
+              <Link to="/profile" className="text-sm font-medium text-brand-600">
+                Add a candidate CV
+              </Link>
+            )
           )}
         </header>
-        <main className="mx-auto w-full max-w-6xl flex-1 p-4 md:p-6">{children}</main>
+        <main className="mx-auto w-full max-w-7xl flex-1 p-4 md:p-6">{children}</main>
       </div>
 
       <div className="fixed bottom-4 right-4 z-40 space-y-2" aria-live="polite">

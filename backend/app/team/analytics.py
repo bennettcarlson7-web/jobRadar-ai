@@ -262,7 +262,8 @@ def bidder_table(db: Session, org: Organization, f: Filters, apps: list[Applicat
                                       "why": f"Response rate {rate:.0%} vs team {team_rate:.0%} (team = 50)"}
         used = {k: v for k, v in components.items() if v["score"] is not None}
         wsum = sum(float(weights[k]) for k in used)
-        perf = round(sum(float(v["score"]) * float(weights[k]) for k, v in used.items()) / wsum, 1) if wsum else None
+        perf = (round(sum(float(v["score"]) * float(weights[k]) for k, v in used.items()) / wsum, 1)
+                if wsum and sub else None)  # no verified submissions yet: no score, not a misleading one
         rows.append({
             "bidder_id": uid, "name": name, "assigned_candidates": cands.get(uid, 0),
             "assigned_opportunities": open_work.get(uid, 0), "completed_applications": len(completed.get(uid, [])),

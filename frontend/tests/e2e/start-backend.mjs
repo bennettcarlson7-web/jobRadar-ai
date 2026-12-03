@@ -6,7 +6,9 @@ import { join, resolve } from "node:path";
 
 const backend = resolve(import.meta.dirname, "../../../backend");
 const python = join(backend, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
-const dataDir = process.env.E2E_DATA_DIR || join(tmpdir(), "jobradar-e2e");
+const port = process.env.E2E_PORT || "8010";
+const authMode = process.env.E2E_AUTH_MODE || "local"; // "password" for the multi-person team tests
+const dataDir = process.env.E2E_DATA_DIR || join(tmpdir(), `jobradar-e2e-${port}`);
 rmSync(dataDir, { recursive: true, force: true });
 mkdirSync(dataDir, { recursive: true });
 
@@ -15,9 +17,10 @@ const env = {
   JOBRADAR_DATABASE_URL: `sqlite:///${join(dataDir, "e2e.db").split("\\").join("/")}`,
   JOBRADAR_DATA_DIR: dataDir,
   JOBRADAR_SCHEDULER_ENABLED: "false",
-  JOBRADAR_AUTH_MODE: "local",
+  JOBRADAR_AUTH_MODE: authMode,
+  JOBRADAR_COOKIE_SECURE: "false",
   JOBRADAR_LLM_PROVIDER: "none",
-  JOBRADAR_PORT: "8010",
+  JOBRADAR_PORT: port,
   JOBRADAR_LOG_LEVEL: "WARNING",
   JOBRADAR_STARTER_WATCHLIST: "false", // never reach real job boards from tests
   JOBRADAR_JOB_SCOPE: "all",
@@ -26,7 +29,7 @@ const env = {
 const mig = spawnSync(python, ["-m", "alembic", "upgrade", "head"], { cwd: backend, env, stdio: "inherit" });
 if (mig.status !== 0) process.exit(mig.status ?? 1);
 
-const server = spawn(python, ["-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8010"], {
+const server = spawn(python, ["-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", port], {
   cwd: backend,
   env,
   stdio: "inherit",

@@ -4,9 +4,12 @@ import { api } from "../services/api";
 import type { Health, SettingsResponse, Source } from "../types/api";
 import { formatDateTime, humanize, relativeTime } from "../services/format";
 import { Badge, Button, Card, Details, ErrorState, Field, InlineError, Input, Loading, Notice, PageHeader } from "../components/ui";
+import { useTeam } from "../hooks/useTeam";
+import { PolicyEditor } from "../features/TeamPanels";
 import { StatusBadge } from "./WatchlistPage";
 
 export function SettingsPage() {
+  const team = useTeam();
   const health = useQuery({ queryKey: ["health"], queryFn: () => api.get<Health>("/system/health"), refetchInterval: 30_000 });
   const sources = useQuery({ queryKey: ["sources"], queryFn: () => api.get<Source[]>("/sources"), refetchInterval: 30_000 });
   const settings = useQuery({ queryKey: ["settings"], queryFn: () => api.get<SettingsResponse>("/settings") });
@@ -14,6 +17,7 @@ export function SettingsPage() {
   return (
     <div className="space-y-4">
       <PageHeader title="Settings and source health" />
+      {team.isManager && <PolicyEditor />}
       {health.isLoading ? (
         <Loading />
       ) : health.error || !h ? (

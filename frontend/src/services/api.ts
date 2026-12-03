@@ -12,6 +12,8 @@ function detailMessage(body: unknown, status: number): string {
   if (body && typeof body === "object" && "detail" in body) {
     const d = (body as { detail: unknown }).detail;
     if (typeof d === "string") return d;
+    if (d && typeof d === "object" && "message" in d && typeof (d as { message: unknown }).message === "string")
+      return (d as { message: string }).message;
     if (Array.isArray(d)) {
       // FastAPI validation errors: [{loc, msg}]
       return d

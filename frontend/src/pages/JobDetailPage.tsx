@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { JobCandidatesPanel } from "../features/TeamPanels";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { reviewNeighbours } from "../features/reviewQueue";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -322,6 +323,7 @@ export function JobDetailPage() {
         </div>
 
         <div className="space-y-4">
+          <JobCandidatesPanel postingId={Number(id)} />
           {m && (
             <Card title="Eligibility">
               <EligibilityChecks checks={m.eligibility_checks} />

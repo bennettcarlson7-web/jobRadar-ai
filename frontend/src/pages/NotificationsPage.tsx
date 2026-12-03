@@ -5,8 +5,8 @@ import type { Alert, Delivery } from "../types/api";
 import { useCandidate } from "../hooks/useCandidate";
 import { CONFIDENCE_LABELS, formatDateTime, relativeTime } from "../services/format";
 import { Badge, Button, Card, Empty, ErrorState, InlineError, Loading, PageHeader, cx } from "../components/ui";
+import { TeamInbox } from "./TeamMiscPages";
 import { DemoBadge, DiscoveryBadge, EligibilityBadge, FitScore, PriorityBadge } from "../components/badges";
-import { NeedCandidate } from "../components/NeedCandidate";
 
 interface AlertList {
   unread: number;
@@ -33,7 +33,13 @@ export function NotificationsPage() {
   });
 
   if (isLoading) return <Loading />;
-  if (candidateId == null) return <NeedCandidate />;
+  if (candidateId == null)
+    return (
+      <div className="space-y-4">
+        <PageHeader title="Notifications" />
+        <TeamInbox />
+      </div>
+    );
   return (
     <div className="space-y-4">
       <PageHeader
@@ -41,6 +47,8 @@ export function NotificationsPage() {
         subtitle="One alert per vacancy: reposts and duplicates never notify twice."
         actions={q.data && q.data.unread > 0 && <Button onClick={() => readAll.mutate()}>Mark all read ({q.data.unread})</Button>}
       />
+      <TeamInbox />
+      <h2 className="text-sm font-semibold text-slate-700 dark:text-slate-300">Job alerts for {candidate?.label}</h2>
       {q.isLoading ? (
         <Loading />
       ) : q.error || !q.data ? (

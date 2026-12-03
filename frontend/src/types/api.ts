@@ -14,6 +14,7 @@ export interface Me {
   email: string;
   is_admin: boolean;
   auth_mode: "local" | "password";
+  display_name?: string | null;
 }
 
 export type Workplace = "remote" | "hybrid" | "onsite" | "unknown";
@@ -378,7 +379,7 @@ export interface Material {
   candidate_id: number;
   posting_id: number | null;
   resume_version_id: number | null;
-  kind: "tailored_resume" | "cover_letter" | "screening_answers";
+  kind: "tailored_resume" | "cover_letter" | "screening_answers" | "outreach_draft" | "interview_prep";
   original: ResumeContent;
   content: ResumeContent;
   verification: { passed?: boolean; issues?: string[]; note?: string; master_ranking?: unknown[] };
@@ -408,7 +409,7 @@ export interface Application {
   notes: string | null;
   created_at: ISO;
   updated_at: ISO;
-  events: { from: string | null; to: string; at: ISO; note: string | null }[];
+  events: { from: string | null; to: string; at: ISO; note: string | null; actor_id?: number | null }[];
   interviews: { id: number; scheduled_at: ISO; kind: string; notes: string | null }[];
 }
 
