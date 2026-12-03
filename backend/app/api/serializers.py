@@ -66,6 +66,7 @@ def posting_out(p: JobPosting, *, full: bool = False) -> dict[str, Any]:
         r = p.requirements
         out["requirements"] = None if r is None else {
             "extractor": r.extractor, "extractor_version": r.extractor_version, "seniority": r.seniority,
+            "role_track": r.role_track,
             "min_years": r.min_years, "responsibilities": r.responsibilities, "domains": r.domains,
             "remote_scope": r.remote_scope, "allowed_countries": r.allowed_countries,
             "allowed_regions": r.allowed_regions, "timezone_range": r.timezone_range, "work_auth": r.work_auth,
@@ -84,7 +85,8 @@ def match_out(m: JobMatch | None) -> dict[str, Any] | None:
             "related_skills": m.related_skills, "missing_required": m.missing_required,
             "missing_preferred": m.missing_preferred, "evidence": m.evidence, "gaps": m.gaps,
             "explanation": m.explanation, "recommended_action": m.recommended_action,
-            "embedding_similarity": m.embedding_similarity, "priority_score": m.priority_score,
+            "embedding_similarity": m.embedding_similarity, "confidence": m.confidence,
+            "confidence_label": m.confidence_label, "priority_score": m.priority_score,
             "priority_label": m.priority_label, "priority_factors": m.priority_factors,
             "llm_assessment": m.llm_assessment, "scoring_version": m.scoring_version, "inputs_hash": m.inputs_hash,
             "bookmarked": m.bookmarked, "dismissed": m.dismissed, "referral_available": m.referral_available,
@@ -104,7 +106,7 @@ def experience_out(e: CandidateExperience) -> dict[str, Any]:
 
 CANDIDATE_FIELDS = ("label", "full_name", "contact", "headline", "summary", "years_experience", "current_country",
                     "current_city", "timezone", "desired_roles", "target_seniority", "industries",
-                    "preferred_countries", "work_arrangements", "employment_types", "work_authorizations",
+                    "preferred_countries", "work_arrangements", "role_tracks", "employment_types", "work_authorizations",
                     "salary_min", "salary_currency", "required_technologies", "excluded_technologies",
                     "excluded_companies", "alert_min_priority", "digest_min_priority", "channels")
 

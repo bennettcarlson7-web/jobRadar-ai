@@ -128,6 +128,7 @@ function ProfileForm({ c, onSaved }: { c: Candidate; onSaved: () => void }) {
     industries: join(c.industries),
     preferred_countries: join(c.preferred_countries),
     work_arrangements: c.work_arrangements,
+    role_tracks: [...(c.role_tracks ?? ["ic"])] as string[],
     employment_types: c.employment_types,
     salary_min: c.salary_min?.toString() ?? "",
     salary_currency: c.salary_currency ?? "",
@@ -148,7 +149,7 @@ function ProfileForm({ c, onSaved }: { c: Candidate; onSaved: () => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [c.id, c.updated_at]);
   const upd = (k: keyof ReturnType<typeof init>) => (e: { target: { value: string } }) => setF((s) => ({ ...s, [k]: e.target.value }));
-  const toggleIn = (k: "work_arrangements" | "employment_types", v: string) =>
+  const toggleIn = (k: "work_arrangements" | "employment_types" | "role_tracks", v: string) =>
     setF((s) => ({ ...s, [k]: s[k].includes(v) ? s[k].filter((x) => x !== v) : [...s[k], v] }));
 
   const save = useMutation({
@@ -168,6 +169,7 @@ function ProfileForm({ c, onSaved }: { c: Candidate; onSaved: () => void }) {
         industries: list(f.industries),
         preferred_countries: list(f.preferred_countries).map((x) => x.toUpperCase()),
         work_arrangements: f.work_arrangements,
+        role_tracks: f.role_tracks.length ? f.role_tracks : ["ic"],
         employment_types: f.employment_types,
         work_authorizations: auths,
         salary_min: f.salary_min === "" ? null : Number(f.salary_min),
@@ -206,6 +208,14 @@ function ProfileForm({ c, onSaved }: { c: Candidate; onSaved: () => void }) {
             {["remote", "hybrid", "onsite"].map((v) => (
               <label key={v} className="mr-3 inline-flex items-center gap-1.5">
                 <input type="checkbox" checked={f.work_arrangements.includes(v)} onChange={() => toggleIn("work_arrangements", v)} /> {v}
+              </label>
+            ))}
+          </fieldset>
+          <fieldset>
+            <legend className="mb-1 font-medium">Role type</legend>
+            {([["ic", "Individual contributor"], ["management", "Management"]] as const).map(([v, label]) => (
+              <label key={v} className="mr-3 inline-flex items-center gap-1.5">
+                <input type="checkbox" checked={f.role_tracks.includes(v)} onChange={() => toggleIn("role_tracks", v)} /> {label}
               </label>
             ))}
           </fieldset>

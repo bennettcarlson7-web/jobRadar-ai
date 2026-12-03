@@ -296,3 +296,30 @@ def recommended_action(label: str, eligibility: str, missing: list[str]) -> str:
 
 
 _WORD = re.compile(r"\w+")
+
+
+def match_confidence(f: CandidateFacts, seniority: str | None, min_years: float | None,
+                     required: list[str], preferred: list[str]) -> tuple[float, str, list[str]]:
+    """How much evidence supports the fit score: 0-1, a label, and the reasons it isn't higher.
+
+    Separate from fit (how good the match looks), eligibility (whether you can apply) and priority (what to do
+    first). A fit score built on neutral defaults or an empty profile is a guess; this says so.
+    """
+    reasons = []
+    skills, roles = len(f.skills), len(f.experiences)
+    profile = 0.6 * min(1.0, skills / 8) + 0.4 * (1.0 if roles else 0.0)
+    if skills < 8:
+        reasons.append(f"your profile has {skills} approved skill{'s' if skills != 1 else ''}")
+    if not roles:
+        reasons.append("your profile has no approved work experience")
+    stated = len(required) + 0.5 * len(preferred)
+    job = 0.6 * min(1.0, stated / 4) + (0.2 if seniority else 0.0) + (0.2 if min_years is not None else 0.0)
+    if stated < 4:
+        reasons.append("the posting lists few specific skills")
+    if not seniority:
+        reasons.append("the posting's seniority is unclear")
+    value = round(0.5 * profile + 0.5 * job, 2)
+    if not skills and not roles:
+        value = min(value, 0.2)  # nothing to compare: the score is mostly defaults
+    label = "high" if value >= 0.7 else "medium" if value >= 0.45 else "low"
+    return value, label, reasons

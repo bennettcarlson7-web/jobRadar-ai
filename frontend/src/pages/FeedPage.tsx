@@ -251,6 +251,11 @@ export function FeedPage() {
               ★ Bookmarked
             </Chip>
           )}
+          {hasProfile && (
+            <Chip active={filters.otherTracks} onClick={() => set({ otherTracks: !filters.otherTracks })}>
+              {(candidate?.role_tracks ?? ["ic"]).includes("management") ? "Include all role types" : "Include management roles"}
+            </Chip>
+          )}
           <button type="button" className="ml-auto text-xs text-brand-600 hover:underline" onClick={() => setShowMore((s) => !s)}>
             {showMore ? "Fewer filters" : "More filters"}
           </button>

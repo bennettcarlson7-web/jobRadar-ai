@@ -15,6 +15,8 @@ export interface FeedFilters {
   includeIneligible: boolean;
   /** Only jobs found since the previous visit. */
   newOnly: boolean;
+  /** Also show roles on the other track (e.g. management roles for an IC profile). */
+  otherTracks: boolean;
   sort: SortKey;
 }
 
@@ -30,6 +32,7 @@ export const DEFAULT_FILTERS: FeedFilters = {
   bookmarked: false,
   includeIneligible: false,
   newOnly: false,
+  otherTracks: false,
   sort: "priority",
 };
 
@@ -56,6 +59,7 @@ export function buildFeedQuery(
     bookmarked: f.bookmarked || undefined,
     include_ineligible: f.includeIneligible || undefined,
     since: lastVisit && f.newOnly ? lastVisit : undefined,
+    include_other_tracks: f.otherTracks || undefined,
     count_new_since: lastVisit ?? undefined,
     sort: f.sort,
     limit: pageSize,
@@ -75,6 +79,7 @@ export function activeFilterCount(f: FeedFilters): number {
   if (f.bookmarked) n++;
   if (f.includeIneligible) n++;
   if (f.newOnly) n++;
+  if (f.otherTracks) n++;
   return n;
 }
 
@@ -101,6 +106,7 @@ export function filtersToParams(f: FeedFilters, page = 0): URLSearchParams {
   if (f.bookmarked) p.set("starred", "1");
   if (f.includeIneligible) p.set("inelig", "1");
   if (f.newOnly) p.set("new", "1");
+  if (f.otherTracks) p.set("tracks", "all");
   if (f.sort !== DEFAULT_FILTERS.sort) p.set("sort", f.sort);
   if (page > 0) p.set("page", String(page + 1));
   return p;
@@ -129,6 +135,7 @@ export function filtersFromParams(p: URLSearchParams): { filters: FeedFilters; p
     bookmarked: p.get("starred") === "1",
     includeIneligible: p.get("inelig") === "1",
     newOnly: p.get("new") === "1",
+    otherTracks: p.get("tracks") === "all",
     sort: sort && SORTS.includes(sort) ? sort : DEFAULT_FILTERS.sort,
   };
   const page = Math.max(0, Math.floor(num(p.get("page")) ?? 1) - 1);

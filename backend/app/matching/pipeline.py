@@ -28,11 +28,13 @@ from app.matching.eligibility import evaluate_eligibility
 from app.matching.embeddings import cosine, embed_cached
 from app.matching.extract import EXTRACTOR_VERSION, extract_rules, refine_with_llm
 from app.matching.facts import CandidateFacts, build_facts
+from app.matching.roletrack import classify_role_track
 from app.matching.scoring import (
     SCORING_VERSION,
     compute_fit,
     compute_priority,
     job_text,
+    match_confidence,
     recommended_action,
 )
 from app.models import (
@@ -76,6 +78,7 @@ def analyze_posting(session: Session, p: JobPosting) -> JobRequirements:
     r.extractor, r.extractor_version, r.model = ex.extractor, EXTRACTOR_VERSION, ex.model
     r.content_hash = p.content_hash
     r.seniority, r.min_years = ex.seniority, ex.min_years
+    r.role_track = classify_role_track(p.title, p.description_text or "")
     r.responsibilities, r.domains = ex.responsibilities, ex.domains
     r.remote_scope, r.allowed_countries, r.allowed_regions = ex.remote_scope, ex.allowed_countries, ex.allowed_regions
     r.timezone_range, r.work_auth, r.employment_type = ex.timezone_range, ex.work_auth, ex.employment_type
@@ -162,12 +165,15 @@ def match_one(session: Session, p: JobPosting, c: Candidate, f: CandidateFacts, 
     assert r is not None
     required = [s.skill for s in r.skills if s.kind == "required"]
     thresholds = get_setting(session, "priority.thresholds")
+    if r.role_track is None:  # analyzed before tracks existed: classify now (cheap, deterministic)
+        r.role_track = classify_role_track(p.title, p.description_text or "")
 
     if not is_engineering_title(p.title):
         m.stage, m.eligibility, m.fit_score = "metadata_filtered", "needs_review", None
         m.explanation = "Not an engineering role (filtered on job title before matching)."
         m.priority_score, m.priority_label, m.recommended_action = 0.0, "low", "Not an engineering role"
         m.eligibility_checks, m.components, m.inputs_hash = [], {}, "metadata"
+        m.confidence, m.confidence_label = None, None
         m.computed_at = utcnow()
         if existing is None:
             session.add(m)
@@ -190,6 +196,17 @@ def match_one(session: Session, p: JobPosting, c: Candidate, f: CandidateFacts, 
     m.embedding_similarity = round(sim, 4)
     m.priority_score, m.priority_label, m.priority_factors = score, label, detail
     m.recommended_action = recommended_action(label, eligibility, fit.missing_required)
+    # Individual contributor vs management: a role on a track the candidate doesn't want is never a priority.
+    wanted = c.role_tracks or ["ic"]
+    if r.role_track not in wanted and eligibility != "ineligible":
+        m.priority_label = "low"
+        m.priority_factors = {**detail, "track_note": f"{r.role_track} role; you're looking for {' or '.join(wanted)} roles"}
+        m.recommended_action = ("Management role: skip unless you want to move into management" if r.role_track ==
+                                "management" else "Individual-contributor role: skip unless you want hands-on work")
+    preferred = [s.skill for s in r.skills if s.kind == "preferred"]
+    m.confidence, m.confidence_label, confidence_reasons = match_confidence(f, r.seniority, r.min_years, required,
+                                                                            preferred)
+    m.priority_factors = {**(m.priority_factors or {}), "confidence_reasons": confidence_reasons}
     m.scoring_version, m.inputs_hash = SCORING_VERSION, fit.inputs_hash
     m.computed_at = utcnow()
     if eligibility == "ineligible":
@@ -223,6 +240,8 @@ def maybe_alert(session: Session, m: JobMatch, p: JobPosting, c: Candidate, now:
     now = now or utcnow()
     if m.eligibility != "eligible" and not (m.eligibility == "needs_review" and m.priority_label in ("apply_now", "review")):
         return None
+    if (m.priority_factors or {}).get("track_note"):
+        return None  # a management role for someone looking for IC roles (or the reverse) never alerts
     if p.discovery_class not in ALERT_CLASSES or p.is_demo and not c.is_demo:
         return None
     if p.canonical_id is not None or p.status != "open" or now - p.first_seen_at > ALERT_MAX_AGE:

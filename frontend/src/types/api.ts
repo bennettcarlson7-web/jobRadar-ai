@@ -59,7 +59,11 @@ export interface FeedMatch {
   missing_required: string[];
   bookmarked: boolean;
   stage: string;
+  confidence_label?: ConfidenceLabel | null;
 }
+
+export type ConfidenceLabel = "high" | "medium" | "low";
+export type RoleTrack = "ic" | "management";
 
 export interface Posting {
   id: number;
@@ -85,6 +89,7 @@ export interface Posting {
 
 export interface FeedItem extends Posting {
   skills: string[];
+  role_track?: RoleTrack | null;
   match: FeedMatch | null;
 }
 
@@ -129,6 +134,8 @@ export interface MatchDetail {
   explanation: string;
   recommended_action: string;
   embedding_similarity: number | null;
+  confidence: number | null;
+  confidence_label: ConfidenceLabel | null;
   priority_score: number | null;
   priority_label: PriorityLabel;
   priority_factors: {
@@ -137,6 +144,8 @@ export interface MatchDetail {
     preference_notes?: string[];
     referral?: boolean;
     weights?: Record<string, number>;
+    confidence_reasons?: string[];
+    track_note?: string;
   };
   llm_assessment: {
     verdict: string;
@@ -158,6 +167,7 @@ export interface Requirements {
   extractor: string;
   extractor_version: string;
   seniority: string | null;
+  role_track?: RoleTrack | null;
   min_years: number | null;
   responsibilities: string[];
   domains: string[];
@@ -274,6 +284,7 @@ export interface CandidateBase {
   industries: string[];
   preferred_countries: string[];
   work_arrangements: string[];
+  role_tracks?: RoleTrack[];
   employment_types: string[];
   work_authorizations: WorkAuth[];
   salary_min: number | null;

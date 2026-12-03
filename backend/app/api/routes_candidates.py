@@ -27,6 +27,7 @@ from app.core.config import get_settings
 from app.core.security import UploadRejected, detect_upload_kind, sha256_hex
 from app.db import session_scope
 from app.matching.pipeline import rematch_candidate
+from app.matching.roletrack import Track as RoleTrack
 from app.matching.taxonomy import normalize_skill
 from app.models import (
     Candidate,
@@ -65,6 +66,7 @@ class CandidateIn(BaseModel):
     industries: list[str] = []
     preferred_countries: list[str] = []
     work_arrangements: list[Literal["remote", "hybrid", "onsite"]] = []
+    role_tracks: list[RoleTrack] = Field(default_factory=lambda: list[RoleTrack](["ic"]), min_length=1)
     employment_types: list[Literal["full_time", "part_time", "contract", "internship", "temporary"]] = []
     work_authorizations: list[WorkAuth] = []
     salary_min: float | None = Field(None, ge=0)

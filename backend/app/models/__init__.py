@@ -81,6 +81,7 @@ class JobSource(Base):
     last_attempt_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     last_success_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     last_error: Mapped[str | None] = mapped_column(Text)
+    disabled_reason: Mapped[str | None] = mapped_column(Text)  # set when the source was switched off automatically
     consecutive_failures: Mapped[int] = mapped_column(Integer, default=0)
     next_poll_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), index=True)
     lease_until: Mapped[datetime | None] = mapped_column(UTCDateTime())  # prevents two workers polling one source
@@ -198,6 +199,7 @@ class JobRequirements(Base):
     model: Mapped[str | None] = mapped_column(String(100))
     content_hash: Mapped[str] = mapped_column(String(64))
     seniority: Mapped[str | None] = mapped_column(String(20))
+    role_track: Mapped[str | None] = mapped_column(String(20))  # ic|management (matching/roletrack.py)
     min_years: Mapped[float | None] = mapped_column(Float)
     responsibilities: Mapped[list[str]] = mapped_column(Json, default=list)
     domains: Mapped[list[str]] = mapped_column(Json, default=list)
@@ -257,6 +259,8 @@ class Candidate(Base):
     industries: Mapped[list[str]] = mapped_column(Json, default=list)
     preferred_countries: Mapped[list[str]] = mapped_column(Json, default=list)
     work_arrangements: Mapped[list[str]] = mapped_column(Json, default=list)  # remote|hybrid|onsite
+    role_tracks: Mapped[list[str]] = mapped_column(Json, default=lambda: ["ic"],
+                                                   server_default='["ic"]')  # ic|management
     employment_types: Mapped[list[str]] = mapped_column(Json, default=list)
     work_authorizations: Mapped[list[dict[str, Any]]] = mapped_column(Json, default=list)  # [{country, status}]
     salary_min: Mapped[float | None] = mapped_column(Float)
@@ -362,6 +366,8 @@ class JobMatch(Base):
     explanation: Mapped[str] = mapped_column(Text, default="")
     recommended_action: Mapped[str] = mapped_column(String(200), default="")
     embedding_similarity: Mapped[float | None] = mapped_column(Float)
+    confidence: Mapped[float | None] = mapped_column(Float)  # 0-1: how much evidence supports fit_score
+    confidence_label: Mapped[str | None] = mapped_column(String(10))  # high|medium|low
     priority_score: Mapped[float | None] = mapped_column(Float)
     priority_label: Mapped[str] = mapped_column(String(30), default="low")
     priority_factors: Mapped[dict[str, Any]] = mapped_column(Json, default=dict)

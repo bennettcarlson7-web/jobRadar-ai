@@ -55,6 +55,10 @@ export function JobCard({ job, timeZone, onBookmark, showScore = true, isNew = f
         {skills.length > 0 && <p className="mt-1.5 text-sm text-slate-700 dark:text-slate-300">{skills.slice(0, 5).join(" · ")}</p>}
         <div className="mt-2 flex flex-wrap gap-1.5">
           {m && m.priority_label !== "low" && <PriorityBadge value={m.priority_label} />}
+          {job.role_track === "management" && <Badge tone="violet">Management</Badge>}
+          {showScore && m?.confidence_label === "low" && (
+            <Badge tone="slate" title="Little evidence behind this score: see the job for why">Low confidence</Badge>
+          )}
           {/* One "New" per card: the tag by the title already says it. */}
           {job.freshness.discovery_class !== "baseline" && !(isNew && job.freshness.discovery_class.startsWith("new_")) && (
             <DiscoveryBadge value={job.freshness.discovery_class} />

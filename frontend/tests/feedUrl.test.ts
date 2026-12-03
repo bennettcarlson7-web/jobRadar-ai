@@ -21,6 +21,7 @@ describe("feed filters in the address", () => {
       bookmarked: true,
       includeIneligible: true,
       newOnly: true,
+      otherTracks: true,
       sort: "published",
     };
     const url = filtersToParams(f, 3).toString();

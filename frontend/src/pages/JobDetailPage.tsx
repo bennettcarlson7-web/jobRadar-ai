@@ -194,6 +194,15 @@ export function JobDetailPage() {
             <>
               <Card title="Why this score" action={<span className="text-xs text-slate-400">{m.scoring_version}</span>}>
                 <p className="text-sm font-medium text-slate-800 dark:text-slate-200">{m.recommended_action}</p>
+                {m.confidence_label && (
+                  <p className="mt-1 text-xs text-slate-500" data-testid="confidence">
+                    <span className="font-medium">Confidence: {m.confidence_label}</span>
+                    {m.confidence_label !== "high" && m.priority_factors?.confidence_reasons?.length
+                      ? ` (${m.priority_factors.confidence_reasons.join("; ")})`
+                      : " (plenty of evidence on both sides)"}
+                    {r?.role_track === "management" && " · Management role"}
+                  </p>
+                )}
                 <div className="mt-3 space-y-2.5">
                   {fitWeights.map((k) => (
                     <div key={k} className="text-sm">

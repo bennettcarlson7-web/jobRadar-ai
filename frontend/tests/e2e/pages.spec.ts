@@ -85,9 +85,10 @@ test("a CV stored before automatic filling can fill the profile in one click", a
     multipart: { file: { name: "legacy.txt", mimeType: "text/plain", buffer: Buffer.from(cv) } },
   });
   expect(up.ok()).toBeTruthy();
-  await page.goto("/");
-  await page.evaluate((id) => localStorage.setItem("jobradar.candidateId", String(id)), cand.id);
+  // Select the new profile before the app starts, so its own default selection can't race this test.
+  await page.addInitScript((id) => localStorage.setItem("jobradar.candidateId", String(id)), cand.id);
   await page.goto("/candidates");
+  await expect(page.getByRole("heading", { level: 2, name: "Legacy" })).toBeVisible();
   await expect(page.getByText("Profile readiness")).toBeVisible();
   await page.getByRole("button", { name: "Fill my profile from it" }).click();
   await expect(page.getByText("Profile filled from your CV:")).toBeVisible();

@@ -61,6 +61,7 @@ def feed(
     discovery: Annotated[list[str] | None, Query()] = None,
     since: datetime | None = None,
     count_new_since: datetime | None = None,
+    include_other_tracks: bool = False,
     sort: Literal["priority", "fit", "published", "discovered"] = "priority",
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -97,6 +98,11 @@ def feed(
             stmt = stmt.where(JobMatch.priority_label.in_(priority))
         if bookmarked:
             stmt = stmt.where(JobMatch.bookmarked.is_(True))
+        if not include_other_tracks:
+            # Hide roles on a track the candidate doesn't want (e.g. management for IC); unknown stays visible.
+            wanted = cand.role_tracks or ["ic"]
+            stmt = stmt.where(~JobPosting.requirements.has(and_(JobRequirements.role_track.is_not(None),
+                                                                JobRequirements.role_track.not_in(wanted))))
         stmt = stmt.where(or_(JobMatch.id.is_(None), JobMatch.dismissed.is_(False)))
     if q:
         like = f"%{q.strip()}%"
@@ -144,7 +150,9 @@ def feed(
         item["match"] = None if m is None else {
             "fit_score": m.fit_score, "priority_score": m.priority_score, "priority_label": m.priority_label,
             "eligibility": m.eligibility, "matching_skills": m.matching_skills[:8],
-            "missing_required": m.missing_required[:5], "bookmarked": m.bookmarked, "stage": m.stage}
+            "missing_required": m.missing_required[:5], "bookmarked": m.bookmarked, "stage": m.stage,
+            "confidence_label": m.confidence_label}
+        item["role_track"] = p.requirements.role_track if p.requirements else None
         items.append(item)
     return {"total": total, "items": items, "limit": limit, "offset": offset, "generated_at": now.isoformat(),
             "new_count": new_count,
