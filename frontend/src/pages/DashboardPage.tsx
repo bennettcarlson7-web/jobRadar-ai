@@ -149,7 +149,7 @@ function LatestJobs() {
       <Notice>
         No profile needed to browse: JobRadar checks employers automatically and lists their newest jobs.{" "}
         <Link to="/candidates" className="font-medium underline">
-          Create a profile
+          Upload your CV
         </Link>{" "}
         to see fit scores and eligibility and to get alerts. New here? Read{" "}
         <Link to="/guide" className="font-medium underline">

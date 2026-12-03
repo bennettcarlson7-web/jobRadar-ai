@@ -3,7 +3,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../services/api";
 import type { Candidate, Experience, WorkAuth } from "../types/api";
 import { useCandidate } from "../hooks/useCandidate";
-import { Badge, Button, Card, Details, ErrorState, Field, InlineError, Input, Loading, Notice, PageHeader, Select, Textarea } from "../components/ui";
+import { Badge, Button, Card, Details, ErrorState, Field, InlineError, Input, Loading, PageHeader, Select, Textarea } from "../components/ui";
+import { CvCard, CvUpload } from "../features/CvUpload";
 
 const list = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
 const join = (a: string[] | undefined) => (a ?? []).join(", ");
@@ -21,13 +22,21 @@ export function CandidatesPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="Candidate profiles"
-        subtitle="Only approved skills and experience are used for matching and tailoring."
-        actions={<Button variant="primary" onClick={() => setCreating(true)}>New profile</Button>}
+        title="Profile & CV"
+        subtitle="Upload your CV and the profile fills itself in. Only approved skills and experience are used for matching and tailoring."
+        actions={candidates.length > 0 && <Button onClick={() => setCreating(true)}>New profile</Button>}
       />
       {creating && <CreateCandidate onDone={(id) => { setCreating(false); if (id) setCandidateId(id); }} />}
       {candidates.length === 0 && !creating ? (
-        <Notice>No profiles yet. Create one, or load the synthetic demo from Settings.</Notice>
+        <Card>
+          <CvUpload big />
+          <p className="mt-3 text-center text-sm text-slate-500">
+            No CV at hand?{" "}
+            <button type="button" className="text-brand-600 hover:underline" onClick={() => setCreating(true)}>
+              Fill in a profile by hand
+            </button>
+          </p>
+        </Card>
       ) : candidateId != null ? (
         <CandidateEditor id={candidateId} />
       ) : null}
@@ -92,6 +101,7 @@ function CandidateEditor({ id }: { id: number }) {
         {rematch.data && <span className="text-xs text-slate-500">{rematch.data.matched} jobs re-scored</span>}
       </div>
       <InlineError error={rematch.error} />
+      <CvCard candidateId={c.id} />
       <ProfileForm c={c} onSaved={invalidate} />
       <SkillsCard c={c} onChange={invalidate} />
       <ExperienceCard c={c} onChange={invalidate} />
@@ -208,7 +218,7 @@ function ProfileForm({ c, onSaved }: { c: Candidate; onSaved: () => void }) {
           </fieldset>
         </div>
 
-        <div className="mt-4">
+        <div className="mt-4 scroll-mt-20" id="work-authorization">
           <div className="mb-1 text-sm font-medium">Work authorization</div>
           <p className="mb-2 text-xs text-slate-500">
             Never read from resumes. Jobs restricted to countries you have no authorization for are flagged, not assumed eligible.
@@ -303,7 +313,7 @@ function SkillsCard({ c, onChange }: { c: Candidate; onChange: () => void }) {
   return (
     <Card title={`Skills (${c.skills.length})`} action={pending > 0 && <Badge tone="amber">{pending} awaiting approval</Badge>}>
       <div className="flex flex-wrap gap-1.5">
-        {c.skills.length === 0 && <span className="text-sm text-slate-500">No skills yet. Add them here or import a resume.</span>}
+        {c.skills.length === 0 && <span className="text-sm text-slate-500">No skills yet. Upload your CV above, or add them here.</span>}
         {c.skills.map((s) => (
           <span
             key={s.id}
@@ -426,7 +436,7 @@ function ExperienceCard({ c, onChange }: { c: Candidate; onChange: () => void })
         </form>
       )}
       {c.experiences.length === 0 ? (
-        <p className="text-sm text-slate-500">No experience yet. Add roles here or import a resume.</p>
+        <p className="text-sm text-slate-500">No experience yet. Upload your CV above, or add roles here.</p>
       ) : (
         <ul className="divide-y divide-slate-200 dark:divide-slate-800">
           {c.experiences.map((e) => (

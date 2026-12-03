@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
@@ -20,6 +20,7 @@ from app.api.serializers import (
     skill_out,
     version_out,
 )
+from app.candidates import autofill
 from app.candidates.resume_parse import ResumeParseError, parse_resume
 from app.core import storage
 from app.core.config import get_settings
@@ -269,8 +270,8 @@ MEDIA_TYPES = {"pdf": "application/pdf", "docx": "application/vnd.openxmlformats
                "json": "application/json"}
 
 
-@router.post("/candidates/{candidate_id}/documents", status_code=201)
-async def upload_resume(c: OwnedCandidate, db: DB, file: Annotated[UploadFile, File()]) -> dict[str, Any]:
+async def _read_resume(file: UploadFile) -> tuple[str, str, bytes, str, dict[str, Any]]:
+    """Validate and parse an upload: (filename, kind, bytes, text, draft). Raises 422 for unusable files."""
     settings = get_settings()
     data = await file.read(settings.max_upload_bytes + 1)
     filename = Path(file.filename or "resume").name[:200]
@@ -279,14 +280,47 @@ async def upload_resume(c: OwnedCandidate, db: DB, file: Annotated[UploadFile, F
         text, draft = await run_in_threadpool(parse_resume, kind, data)
     except (UploadRejected, ResumeParseError) as exc:
         raise HTTPException(422, str(exc)) from exc
+    return filename, kind, data, text, draft.to_dict()
+
+
+async def _store_resume(db: DB, c: Candidate, parsed: tuple[str, str, bytes, str, dict[str, Any]],
+                        fill: bool) -> dict[str, Any]:
+    filename, kind, data, text, draft = parsed
     digest = sha256_hex(data)
     # Original preserved byte-for-byte. The Blob SDK is synchronous, so it runs off the event loop.
     ref = await run_in_threadpool(storage.save, f"resumes/{c.id}/{digest}.{kind}", data, MEDIA_TYPES.get(kind, "text/plain"))
     doc = ResumeDocument(candidate_id=c.id, filename=filename, kind=kind, sha256=digest, size_bytes=len(data),
-                         storage_path=ref, extracted_text=text[:200_000], extraction=draft.to_dict())
+                         storage_path=ref, extracted_text=text[:200_000], extraction=draft)
     db.add(doc)
+    db.flush()
+    result = autofill.fill_profile(db, c, doc) if fill else None
     db.commit()
-    return document_out(doc)
+    db.refresh(c)
+    return {**document_out(doc), "autofill": result, "candidate": candidate_out(c)}
+
+
+@router.post("/candidates/from-resume", status_code=201)
+async def create_from_resume(db: DB, user: CurrentUser, file: Annotated[UploadFile, File()],
+                             timezone: Annotated[str, Form(max_length=60)] = "UTC") -> dict[str, Any]:
+    """Upload a CV and get a completed profile: the quickest way to start."""
+    parsed = await _read_resume(file)
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    try:
+        ZoneInfo(timezone)
+    except (ZoneInfoNotFoundError, ValueError):
+        timezone = "UTC"
+    c = Candidate(owner_id=user.id, label="My profile", timezone=timezone)
+    db.add(c)
+    db.flush()
+    return await _store_resume(db, c, parsed, fill=True)
+
+
+@router.post("/candidates/{candidate_id}/documents", status_code=201)
+async def upload_resume(c: OwnedCandidate, db: DB, file: Annotated[UploadFile, File()],
+                        fill_profile: bool = True) -> dict[str, Any]:
+    """Store a CV and (by default) complete the profile from it; `fill_profile=false` keeps it as a draft."""
+    return await _store_resume(db, c, await _read_resume(file), fill=fill_profile)
 
 
 @router.get("/candidates/{candidate_id}/documents")

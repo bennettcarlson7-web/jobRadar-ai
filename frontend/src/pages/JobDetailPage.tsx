@@ -173,7 +173,7 @@ export function JobDetailPage() {
               ) : (
                 <>
                   <Link to="/candidates" className="font-medium underline">
-                    Create a profile
+                    Upload your CV
                   </Link>{" "}
                   to see how well this job fits you and whether you're eligible.
                 </>

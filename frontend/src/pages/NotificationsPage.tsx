@@ -123,7 +123,7 @@ export function NotificationsPage() {
             </table>
           </div>
         ) : (
-          <p className="text-sm text-slate-500">No external deliveries. Add email, Telegram or Slack on the Profiles page.</p>
+          <p className="text-sm text-slate-500">No external deliveries. Add email, Telegram or Slack on the Profile &amp; CV page.</p>
         )}
       </Card>
     </div>

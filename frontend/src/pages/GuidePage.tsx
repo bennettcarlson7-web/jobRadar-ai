@@ -34,28 +34,28 @@ export function GuidePage() {
         </p>
       </Card>
 
-      <Card title="Personalize it (about 15 minutes)">
+      <Card title="Personalize it (about 5 minutes)">
         <ol className="space-y-4">
-          <Step n={1} title={<>Create your profile in <Go to="/candidates">Profiles</Go></>}>
+          <Step n={1} title={<>Upload your CV in <Go to="/candidates">Profile &amp; CV</Go></>}>
             <p>
-              Click <B>New profile</B>. Fill in the fields that decide which jobs you can apply for. These matter most:
-              current country, work authorization and sponsorship, time zone (for example{" "}
-              <code>America/New_York</code>), work arrangement, employment type, desired roles and minimum salary. Add
-              any companies or technologies you want to exclude, then click <B>Save profile</B>.
-            </p>
-            <Tip>Only <B>approved</B> skills and experience count for matching.</Tip>
-          </Step>
-
-          <Step n={2} title={<>Upload your resume in <Go to="/resumes">Resumes</Go></>}>
-            <p>
-              Upload a PDF, DOCX, TXT or JSON Resume file, up to 4 MB. JobRadar extracts your skills, roles and
-              education as a draft. Tick the correct items and click <B>Approve selected</B>, fixing any verification
-              issues first.
+              Click <B>Upload CV</B> (or drop the file on the box): PDF, Word (.docx), text or JSON Resume, up to 4 MB.
+              Your profile is filled in from it: name, contact details, headline, summary, years of experience, desired
+              role, every skill and every job. A master resume is created for tailoring, and every job is then scored
+              against your profile.
             </p>
             <Tip>
-              Optional: create a <B>master resume version</B> for each kind of role you apply for, such as Backend or
-              Data. Tailoring then picks the best version for each job.
+              Uploading a newer CV later only adds what's missing. Anything you typed yourself is never overwritten.
             </Tip>
+          </Step>
+
+          <Step n={2} title="Check it and add what a CV can't say">
+            <p>
+              A CV never states your <B>work authorization</B>, so add it under <B>Work authorization</B> (for example
+              US, Citizen). Without it, jobs show as "needs review" instead of eligible. Also check your current
+              country, minimum salary and any companies or technologies to exclude, then click <B>Save profile</B>. Remove
+              any skill or role the CV reader got wrong.
+            </p>
+            <Tip>Only <B>approved</B> skills and experience count for matching. Everything from your CV starts approved.</Tip>
           </Step>
 
           <Step n={3} title={<>Add employers in the <Go to="/watchlist">Employer watchlist</Go></>}>

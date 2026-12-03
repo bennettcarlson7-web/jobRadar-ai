@@ -151,8 +151,9 @@ def test_resume_upload_review_and_apply(client: TestClient) -> None:
     cid = client.post("/api/candidates", json={"label": "Me", "timezone": "Europe/Berlin"}).json()["id"]
     text = (b"Sam Example\nSoftware Engineer\nsam@example.com\n\nExperience\nBackend Engineer, Acme   2019 - Present\n"
             b"- Built Go services with gRPC and PostgreSQL\n\nSkills\nGo, gRPC, PostgreSQL\n")
-    doc = client.post(f"/api/candidates/{cid}/documents", files={"file": ("cv.txt", text)}).json()
-    assert doc["review_status"] == "pending" and doc["extraction"]["experiences"]
+    doc = client.post(f"/api/candidates/{cid}/documents", params={"fill_profile": False},
+                      files={"file": ("cv.txt", text)}).json()
+    assert doc["review_status"] == "pending" and doc["autofill"] is None and doc["extraction"]["experiences"]
     cand = client.get(f"/api/candidates/{cid}").json()
     assert cand["skills"] == []  # nothing is used until reviewed
     res = client.post(f"/api/candidates/{cid}/documents/{doc['id']}/apply",
@@ -216,3 +217,62 @@ def test_feed_new_since_last_visit(client: TestClient, seeded: dict) -> None:  #
     # A time without a zone is read as UTC.
     naive = client.get("/api/jobs", params={"candidate_id": cid, "since": last_visit.replace("+00:00", "")}).json()
     assert naive["total"] == 1
+
+
+CV = b"""Jordan Sample
+Senior Backend Engineer
+jordan@example.com | +1 555 010 2000 | github.com/jsample
+
+Summary
+Backend engineer focused on data-intensive Python services.
+
+Experience
+Senior Backend Engineer, Example Corp    Jan 2021 - Present
+- Built Kafka pipelines in Python processing 3 million events per day
+Software Engineer at Sample Labs   06/2017 - 12/2020
+- Developed REST APIs with Django and Redis
+
+Skills
+Python, Kafka, PostgreSQL, Django, Redis
+
+Education
+B.S. Computer Science, Example State University
+"""
+
+
+def test_uploading_a_cv_creates_a_completed_profile(client: TestClient) -> None:
+    r = client.post("/api/candidates/from-resume", data={"timezone": "America/Chicago"},
+                    files={"file": ("cv.txt", CV, "text/plain")})
+    assert r.status_code == 201, r.text
+    body = r.json()
+    c, fill = body["candidate"], body["autofill"]
+    assert c["label"] == "Jordan Sample" and c["full_name"] == "Jordan Sample"
+    assert c["headline"] == "Senior Backend Engineer" and c["timezone"] == "America/Chicago"
+    assert c["contact"]["email"] == "jordan@example.com" and c["years_experience"] > 5
+    assert c["desired_roles"] == ["Senior Backend Engineer"] and c["target_seniority"] == ["senior"]
+    skills = {s["skill"].lower() for s in c["skills"]}
+    assert {"python", "kafka", "postgresql"} <= skills and all(s["approved"] for s in c["skills"])
+    assert len(c["experiences"]) == 2 and all(e["approved"] for e in c["experiences"])
+    assert fill["created_resume_version"] == "Main resume" and body["review_status"] == "applied"
+    # Never read from a CV: work authorization stays empty and is listed as still needed.
+    assert c["work_authorizations"] == [] and fill["still_needed"] == ["work_authorization"]
+    versions = client.get(f"/api/candidates/{c['id']}/resume-versions").json()
+    assert len(versions) == 1 and versions[0]["category"] == "backend" and len(versions[0]["experience_ids"]) == 2
+    bad = client.post("/api/candidates/from-resume", files={"file": ("cv.pdf", b"nope")})
+    assert bad.status_code == 422
+    assert len(client.get("/api/candidates").json()) == 1  # a failed upload creates no profile
+
+
+def test_cv_upload_keeps_what_you_entered_and_never_duplicates(client: TestClient) -> None:
+    cid = client.post("/api/candidates", json={"label": "Mine", "headline": "Data Engineer"}).json()["id"]
+    client.post(f"/api/candidates/{cid}/skills", json={"skill": "Python", "years": 7})
+    first = client.post(f"/api/candidates/{cid}/documents", files={"file": ("cv.txt", CV)}).json()
+    c = first["candidate"]
+    assert c["headline"] == "Data Engineer" and c["label"] == "Mine"  # typed values win
+    assert "headline" not in first["autofill"]["filled_fields"] and c["full_name"] == "Jordan Sample"
+    python = [s for s in c["skills"] if s["skill"].lower() == "python"]
+    assert len(python) == 1 and python[0]["years"] == 7
+    second = client.post(f"/api/candidates/{cid}/documents", files={"file": ("cv-v2.txt", CV)}).json()
+    assert second["autofill"]["added_skills"] == 0 and second["autofill"]["added_experiences"] == 0
+    assert second["autofill"]["created_resume_version"] is None
+    assert len(second["candidate"]["experiences"]) == 2

@@ -560,3 +560,18 @@ export interface RefreshResult {
   matching?: { analyzed: number; matched: number; alerts: number; failed: number };
   last_checked_at: string | null;
 }
+
+/** What uploading a CV added to the profile. */
+export interface AutofillResult {
+  filled_fields: string[];
+  added_skills: number;
+  added_experiences: number;
+  created_resume_version: string | null;
+  still_needed: string[];
+  warnings: string[];
+}
+
+export interface ResumeUploadResult extends ResumeDocument {
+  autofill: AutofillResult | null;
+  candidate: Candidate;
+}

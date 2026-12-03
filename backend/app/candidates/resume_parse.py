@@ -19,7 +19,7 @@ _MON = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?"
 _DATE = rf"(?:{_MON}\s+\d{{4}}|\d{{1,2}}/\d{{4}}|\d{{4}}-\d{{2}}|\d{{4}})"
 _RANGE = re.compile(rf"(?P<start>{_DATE})\s*(?:-|–|—|to|until)\s*(?P<end>{_DATE}|present|current|now|today)", re.I)
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-_PHONE = re.compile(r"\+?\d[\d\s().-]{8,}\d")
+_PHONE = re.compile(r"\+?\(?\d[\d\s().-]{8,}\d")
 _LINK = re.compile(r"(?:https?://)?(?:www\.)?(linkedin\.com/in/[\w-]+|github\.com/[\w-]+|gitlab\.com/[\w-]+)", re.I)
 _HEADINGS = {
     "summary": r"summary|profile|about me|professional summary|objective",
@@ -137,14 +137,42 @@ def _sections(text: str) -> dict[str, list[str]]:
     return out
 
 
+# A bullet starts with any symbol: "-", "•", "▪", or the odd glyphs PDF fonts produce (e.g. "", "").
+_BULLET = re.compile(r"^[^\w\s(\[\"'$£€+]+\s*")
+
+
+def _dated_line_is_complete(line: str) -> bool:
+    """True when a dated line already names both the title and the company ("Engineer, Acme  2019 - 2021")."""
+    m = _RANGE.search(line)
+    rest = (line[:m.start()] + " " + line[m.end():]).strip(" |,()-–—") if m else ""
+    title, company = _split_title_company(rest)
+    return bool(title and company)
+
+
+def _is_header_line(lines: list[str], i: int) -> bool:
+    """Is this line (part of) a role heading? Headings come right before the role's dates: "Engineer | Acme" then
+    "2019 - 2021", or "Engineer", "Acme", "2019 - 2021". A dated line that is already complete takes no heading,
+    so an unmarked bullet just above the next role is not mistaken for its title."""
+    if len(lines[i]) >= 80 or i + 1 >= len(lines) or _BULLET.match(lines[i + 1]):
+        return False
+    nxt = lines[i + 1]
+    if _RANGE.search(nxt):
+        return not _dated_line_is_complete(nxt)
+    if len(lines[i]) < 60 and len(nxt) < 60 and i + 2 < len(lines):
+        third = lines[i + 2]
+        return bool(_RANGE.search(third)) and not _BULLET.match(third) and not _dated_line_is_complete(third)
+    return False
+
+
 def _experiences(lines: list[str]) -> list[DraftExperience]:
     entries: list[DraftExperience] = []
     current: DraftExperience | None = None
-    pending_header: str | None = None
-    for line in lines:
+    pending: list[str] = []
+    for i, line in enumerate(lines):
         m = _RANGE.search(line)
-        is_bullet = bool(re.match(r"^[-•*·▪●]\s*", line))
+        is_bullet = bool(_BULLET.match(line))
         if m and not is_bullet:
+            pending_header = " | ".join(pending) or None
             header = (line[:m.start()] + " " + line[m.end():]).strip(" |,()-–—")
             if not header and pending_header:
                 header = pending_header
@@ -158,11 +186,14 @@ def _experiences(lines: list[str]) -> list[DraftExperience]:
             current = DraftExperience(company=company[:200], title=title[:200], start_date=start,
                                       end_date=end, is_current=is_current)
             entries.append(current)
-            pending_header = None
-        elif current is not None and (is_bullet or len(line) > 60):
-            current.bullets.append(re.sub(r"^[-•*·▪●]\s*", "", line))
+            pending = []
+        elif not is_bullet and len(line) < 120 and _is_header_line(lines, i):
+            pending.append(line)
+        elif current is not None:
+            # Bullets without a marker (common in Word files) are any other line under a role.
+            current.bullets.append(_BULLET.sub("", line))
         else:
-            pending_header = line if len(line) < 120 else None
+            pending = [line] if len(line) < 120 else []
     for e in entries:
         e.technologies = sorted({s for b in e.bullets + [e.title] for s, _ in find_skills(b)})
     return entries

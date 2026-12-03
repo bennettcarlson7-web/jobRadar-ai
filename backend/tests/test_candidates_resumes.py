@@ -162,3 +162,20 @@ def test_exports_render(db: Session, user: User) -> None:
 
     text = PdfReader(BytesIO(pdf)).pages[0].extract_text()
     assert "DRAFT" in text and c.experiences[0].company in text
+
+
+def test_structure_text_handles_common_layouts() -> None:
+    # Title / company / dates on separate lines, bullets without markers (Word), odd PDF bullet glyphs.
+    d = structure_text(
+        "Maria Gonzalez\nSenior Data Engineer\n(415) 555-0134 | maria@example.com\n\n"
+        "Work Experience\n"
+        "Senior Data Engineer\nBrightline Health\nMarch 2021 - Present\n"
+        "Built Airflow and dbt pipelines into Snowflake\n"
+        "Cut warehouse cost by partitioning tables\n"
+        "Data Engineer, Quantia Analytics   Jun 2017 - Feb 2021\n"
+        "\x7f Developed Spark jobs in Python\n"
+        " Maintained Kafka streams\n")
+    assert d.contact["phone"] == "(415) 555-0134"
+    roles = [(e.title, e.company, len(e.bullets)) for e in d.experiences]
+    assert roles == [("Senior Data Engineer", "Brightline Health", 2), ("Data Engineer", "Quantia Analytics", 2)]
+    assert d.experiences[1].bullets == ["Developed Spark jobs in Python", "Maintained Kafka streams"]

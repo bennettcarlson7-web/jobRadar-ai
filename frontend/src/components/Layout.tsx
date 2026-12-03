@@ -14,8 +14,8 @@ const NAV = [
   { to: "/", label: "Dashboard", icon: "◎" },
   { to: "/jobs", label: "Live job feed", icon: "≋" },
   { to: "/applications", label: "Applications", icon: "▤", profile: true },
-  { to: "/resumes", label: "Resumes", icon: "❏", profile: true },
-  { to: "/candidates", label: "Profiles", icon: "☺" },
+  { to: "/resumes", label: "Tailored resumes", icon: "❏", profile: true },
+  { to: "/candidates", label: "Profile & CV", icon: "☺" },
   { to: "/watchlist", label: "Employer watchlist", icon: "⌂" },
   { to: "/notifications", label: "Notifications", icon: "✉", profile: true },
   { to: "/analytics", label: "Analytics", icon: "▥", profile: true },
@@ -127,8 +127,8 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
               </select>
             </label>
           ) : (
-            <Link to="/candidates" className="text-sm text-brand-600">
-              Create a candidate profile
+            <Link to="/candidates" className="text-sm font-medium text-brand-600">
+              Upload your CV
             </Link>
           )}
         </header>

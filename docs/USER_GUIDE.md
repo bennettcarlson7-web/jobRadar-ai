@@ -10,25 +10,19 @@ It **never applies or contacts employers for you**. You always apply yourself, o
 
 ---
 
-## Personalize it (about 15 minutes)
+## Personalize it (about 5 minutes)
 
-### 1. Create your profile (**Profiles**)
-1. Click **New profile** and give it a label, for example "Backend roles".
-2. Fill in the fields that decide which jobs you can apply for. These matter most:
-   - **Current country**, **Work authorization** and whether you need sponsorship.
-   - **Time zone**, using its full name, for example `America/New_York`.
-   - **Work arrangement** (remote, hybrid or onsite) and **Employment type**.
-   - **Desired roles**, **Minimum salary**, **Excluded companies** and **Excluded technologies**.
-3. Add **skills** and **experience**, or import them from your resume (step 2).
-4. Click **Save profile**.
+### 1. Upload your CV (**Profile & CV**)
+1. Click **Upload CV**, or drop the file on the box: PDF, Word (.docx), text or JSON Resume, up to 4 MB. The original file is kept unchanged.
+2. Your profile is filled in from it: name, contact details, headline, summary, years of experience, desired role and seniority, every skill and every job. Without a profile, the upload creates one.
+3. A **master resume** ("Main resume") is created so you can tailor it to any job, and every job is scored against your profile.
 
-> Only **approved** skills and experience count for matching. Items marked "Not approved" are ignored.
+> Uploading a newer CV later only adds what's missing. Anything you typed yourself is never overwritten.
 
-### 2. Upload your resume (**Resumes**)
-1. Upload a PDF, DOCX, TXT or JSON Resume file, up to 4 MB. The original file is kept unchanged.
-2. JobRadar extracts your skills, roles and education as a **draft**.
-3. Tick the items that are correct and click **Approve selected**. Fix anything in the **Verification issues** list first.
-4. Optional: create a **master resume version** for each kind of role you apply for, such as Backend or Data. Tailoring then picks the best version for each job.
+### 2. Check it and add what a CV can't say
+1. Add your **Work authorization** (for example US, Citizen). A CV never states it, and without it jobs show as "needs review" instead of eligible.
+2. Check **Current country**, **Minimum salary**, **Excluded companies** and **Excluded technologies**, then click **Save profile**.
+3. Remove any skill or role the CV reader got wrong. Only **approved** skills and experience count for matching; everything from your CV starts approved.
 
 ### 3. Add the employers to watch (**Employer watchlist**)
 1. Click **Add company** and enter the name. You can also set a **Priority**: dream employers rank higher.

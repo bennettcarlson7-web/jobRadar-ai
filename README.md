@@ -48,8 +48,8 @@ On macOS or Linux, use `.venv/bin/...`. For a single-process setup, run `npm run
 
 ### First steps
 
-1. Open **Candidates** and create a profile. Set your work authorizations, preferences and time zone.
-2. Under **Resumes**, upload your resume, tick the items that are correct and apply them. Create one or more master resume versions.
+1. Open **Profile & CV** and upload your CV. The profile (skills, roles, headline, summary) and a master resume are filled in from it.
+2. Add your work authorization (never read from a CV) and check your preferences.
 3. Under **Watchlist**, add employers. The board identifier is the part of the public board URL after the host: `boards.greenhouse.io/<board>`, `jobs.lever.co/<site>` or `jobs.ashbyhq.com/<name>`. Click **Test** to confirm it works, then **Run now**. The first run is a *baseline*: existing jobs are recorded but not announced as new.
 4. New jobs then appear in the **Live feed** and on the dashboard as they are published. High-priority ones trigger alerts.
 5. To try the demo, use **Settings → Demo** (or the CLI) to simulate a new job, an update, a repost or a closure and watch how each is classified.

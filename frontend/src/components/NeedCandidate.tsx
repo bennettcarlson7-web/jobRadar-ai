@@ -11,14 +11,14 @@ export function NeedCandidate() {
     onSuccess: () => qc.invalidateQueries(),
   });
   return (
-    <Empty title="No candidate profile yet">
-      <p>Create a profile to start matching jobs, or load clearly labelled synthetic demo data to explore.</p>
+    <Empty title="No profile yet">
+      <p>Upload your CV and your profile is filled in for you, or load clearly labelled synthetic demo data to explore.</p>
       <div className="mt-3 flex justify-center gap-2">
         <Link
           to="/candidates"
           className="focus-ring rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-700"
         >
-          Create profile
+          Upload your CV
         </Link>
         <Button onClick={() => seed.mutate()} busy={seed.isPending}>
           Load synthetic demo

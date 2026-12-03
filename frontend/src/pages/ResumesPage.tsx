@@ -1,8 +1,8 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../services/api";
-import type { Candidate, Material, ResumeContent, ResumeDocument, ResumeVersion } from "../types/api";
+import type { Candidate, Material, ResumeContent, ResumeVersion } from "../types/api";
 import { useCandidate } from "../hooks/useCandidate";
 import { formatDateTime, humanize } from "../services/format";
 import { Badge, Button, Card, Empty, ErrorState, Field, InlineError, Input, Loading, Notice, PageHeader, Select, Textarea, cx } from "../components/ui";
@@ -16,161 +16,16 @@ export function ResumesPage() {
   if (candidateId == null) return <NeedCandidate />;
   return (
     <div className="space-y-4">
-      <PageHeader title="Resume manager" subtitle="Import resumes, curate master versions and review tailored materials." />
+      <PageHeader
+        title="Tailored resumes"
+        subtitle="Resumes and cover letters tailored to specific jobs, and the master versions they start from."
+      />
+      <p className="text-sm text-slate-500">
+        To upload or replace your CV, go to <Link to="/candidates" className="text-brand-600 hover:underline">Profile &amp; CV</Link>.
+      </p>
       {materialId && <MaterialView id={Number(materialId)} onClose={() => setParams({})} />}
       <Materials candidateId={candidateId} onOpen={(id) => setParams({ material: String(id) })} />
-      <Documents candidateId={candidateId} />
       <Versions candidateId={candidateId} />
-    </div>
-  );
-}
-
-// --- Documents --------------------------------------------------------------------------------
-
-function Documents({ candidateId }: { candidateId: number }) {
-  const qc = useQueryClient();
-  const fileRef = useRef<HTMLInputElement>(null);
-  const docs = useQuery({ queryKey: ["documents", candidateId], queryFn: () => api.get<ResumeDocument[]>(`/candidates/${candidateId}/documents`) });
-  const upload = useMutation({
-    mutationFn: (f: File) => api.upload<ResumeDocument>(`/candidates/${candidateId}/documents`, f),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["documents", candidateId] }),
-  });
-  const [review, setReview] = useState<number | null>(null);
-  return (
-    <Card
-      title="Uploaded resumes"
-      action={
-        <>
-          <input
-            ref={fileRef}
-            type="file"
-            accept=".pdf,.docx,.txt,.md,.json"
-            className="hidden"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) upload.mutate(f);
-              e.target.value = "";
-            }}
-          />
-          <Button size="sm" variant="primary" onClick={() => fileRef.current?.click()} busy={upload.isPending}>
-            Upload resume
-          </Button>
-        </>
-      }
-    >
-      <p className="mb-3 text-xs text-slate-500">PDF, DOCX, TXT or JSON (JSON Resume), up to 4 MB. The original file is kept unchanged; extracted items are a draft until you approve them.</p>
-      <InlineError error={upload.error} />
-      {docs.isLoading ? (
-        <Loading />
-      ) : docs.error ? (
-        <ErrorState error={docs.error} />
-      ) : !docs.data?.length ? (
-        <Empty title="No resumes uploaded yet" />
-      ) : (
-        <ul className="divide-y divide-slate-200 dark:divide-slate-800">
-          {docs.data.map((d) => (
-            <li key={d.id} className="py-2 text-sm">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-medium">{d.filename}</span>
-                <Badge>{d.kind.toUpperCase()}</Badge>
-                <Badge tone={d.review_status === "applied" ? "green" : "amber"}>{d.review_status === "applied" ? "Reviewed" : "Awaiting review"}</Badge>
-                <span className="text-xs text-slate-500">{formatDateTime(d.uploaded_at)}</span>
-                <div className="flex-1" />
-                <a className="text-xs text-brand-600 hover:underline" href={`/api/candidates/${candidateId}/documents/${d.id}/original`}>
-                  Download original
-                </a>
-                <Button size="sm" onClick={() => setReview(review === d.id ? null : d.id)}>
-                  {review === d.id ? "Close review" : "Review extraction"}
-                </Button>
-              </div>
-              {review === d.id && <DraftReview candidateId={candidateId} doc={d} onApplied={() => setReview(null)} />}
-            </li>
-          ))}
-        </ul>
-      )}
-    </Card>
-  );
-}
-
-function DraftReview({ candidateId, doc, onApplied }: { candidateId: number; doc: ResumeDocument; onApplied: () => void }) {
-  const qc = useQueryClient();
-  const d = doc.extraction;
-  const [skills, setSkills] = useState<number[]>(() => d?.skills.map((_, i) => i) ?? []);
-  const [exps, setExps] = useState<number[]>(() => d?.experiences.map((_, i) => i) ?? []);
-  const [fields, setFields] = useState<string[]>(["headline", "summary", "years_experience"]);
-  const [versionName, setVersionName] = useState("");
-  const [category, setCategory] = useState("general");
-  const apply = useMutation({
-    mutationFn: () =>
-      api.post(`/candidates/${candidateId}/documents/${doc.id}/apply`, {
-        profile_fields: fields,
-        skills,
-        experiences: exps,
-        create_resume_version: versionName.trim() || null,
-        version_category: category,
-      }),
-    onSuccess: () => {
-      qc.invalidateQueries();
-      onApplied();
-    },
-  });
-  if (!d) return <p className="mt-2 text-sm text-slate-500">No extraction available.</p>;
-  const tog = (list: number[], set: (v: number[]) => void, i: number) => set(list.includes(i) ? list.filter((x) => x !== i) : [...list, i]);
-  return (
-    <div className="mt-3 space-y-3 rounded-lg bg-slate-50 p-3 dark:bg-slate-800/50">
-      {d.warnings.map((w, i) => <Notice key={i} tone="amber">{w}</Notice>)}
-      <div>
-        <div className="mb-1 text-xs font-medium text-slate-500">Profile fields to copy</div>
-        {(["full_name", "contact", "headline", "summary", "years_experience"] as const).map((k) => (
-          <label key={k} className="mr-4 inline-flex items-center gap-1.5 text-sm">
-            <input type="checkbox" checked={fields.includes(k)} onChange={() => setFields(fields.includes(k) ? fields.filter((x) => x !== k) : [...fields, k])} />
-            {humanize(k)}
-            <span className="max-w-48 truncate text-xs text-slate-500">
-              {k === "contact" ? "" : String((d as Record<string, unknown>)[k] ?? "—")}
-            </span>
-          </label>
-        ))}
-      </div>
-      <div>
-        <div className="mb-1 text-xs font-medium text-slate-500">Skills ({skills.length}/{d.skills.length} selected)</div>
-        <div className="flex flex-wrap gap-1.5">
-          {d.skills.map((s, i) => (
-            <label key={i} title={s.evidence} className={cx("inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 text-sm", skills.includes(i) ? "border-brand-500" : "border-slate-300 opacity-60 dark:border-slate-700")}>
-              <input type="checkbox" className="sr-only" checked={skills.includes(i)} onChange={() => tog(skills, setSkills, i)} />
-              {s.skill}
-            </label>
-          ))}
-        </div>
-      </div>
-      <div>
-        <div className="mb-1 text-xs font-medium text-slate-500">Experience</div>
-        {d.experiences.length === 0 && <p className="text-sm text-slate-500">None recognized; add roles on the Profiles page.</p>}
-        {d.experiences.map((e, i) => (
-          <label key={i} className="mb-2 flex gap-2 text-sm">
-            <input type="checkbox" checked={exps.includes(i)} onChange={() => tog(exps, setExps, i)} />
-            <span>
-              <span className="font-medium">{e.title || "(no title)"}</span> · {e.company || "(no company)"}{" "}
-              <span className="text-xs text-slate-500">{e.start_date ?? "?"} – {e.is_current ? "present" : e.end_date ?? "?"}</span>
-              <ul className="list-disc pl-5 text-xs text-slate-600 dark:text-slate-400">
-                {e.bullets.slice(0, 4).map((b, j) => <li key={j}>{b}</li>)}
-              </ul>
-            </span>
-          </label>
-        ))}
-      </div>
-      <div className="flex flex-wrap items-end gap-2">
-        <Field label="Also create a master resume (optional)">
-          <Input value={versionName} onChange={(e) => setVersionName(e.target.value)} placeholder="e.g. Backend" />
-        </Field>
-        <Field label="Category">
-          <Select value={category} onChange={(e) => setCategory(e.target.value)}>
-            {["general", "backend", "ai", "platform", "fullstack", "domain"].map((c) => <option key={c}>{c}</option>)}
-          </Select>
-        </Field>
-        <Button variant="primary" onClick={() => apply.mutate()} busy={apply.isPending}>Approve selected</Button>
-      </div>
-      <p className="text-xs text-slate-500">Approved items become verified evidence for matching. You can still edit them on the Profiles page.</p>
-      <InlineError error={apply.error} />
     </div>
   );
 }
@@ -260,7 +115,7 @@ function VersionForm({ candidate, version, onDone }: { candidate: Candidate; ver
               <input type="checkbox" checked={skills.includes(s)} onChange={() => setSkills(skills.includes(s) ? skills.filter((x) => x !== s) : [...skills, s])} /> {s}
             </label>
           ))}
-          {approvedSkills.length === 0 && <span className="text-slate-500">Approve skills on the Profiles page first.</span>}
+          {approvedSkills.length === 0 && <span className="text-slate-500">Approve skills on the Profile &amp; CV page first.</span>}
         </div>
       </div>
       <div className="sm:col-span-2">

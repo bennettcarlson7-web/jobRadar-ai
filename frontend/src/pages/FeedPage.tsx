@@ -177,7 +177,7 @@ export function FeedPage() {
         <Notice>
           Showing the newest {remoteUsOnly ? "remote, US-open " : ""}jobs from every watched employer.{" "}
           <Link to="/candidates" className="font-medium underline">
-            Create a profile
+            Upload your CV
           </Link>{" "}
           to see which ones fit you, whether you're eligible, and to get alerts.
         </Notice>

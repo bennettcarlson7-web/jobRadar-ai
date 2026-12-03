@@ -7,8 +7,8 @@ const PAGES: [string, string][] = [
   ["/", "Dashboard"],
   ["/jobs", "Live job feed"],
   ["/applications", "Applications"],
-  ["/resumes", "Resume manager"],
-  ["/candidates", "Candidate profiles"],
+  ["/resumes", "Tailored resumes"],
+  ["/candidates", "Profile & CV"],
   ["/watchlist", "Employer watchlist"],
   ["/notifications", "Notifications"],
   ["/analytics", "Analytics"],
@@ -52,4 +52,28 @@ test("tailoring a resume and tracking an application", async ({ page, request })
   await page.getByRole("button", { name: /Senior Applied AI Engineer/ }).click();
   await page.getByLabel("Status").selectOption("applied");
   await expect(page.getByText(/Shortlisted → Applied/)).toBeVisible();
+});
+
+test("uploading a CV fills in the profile", async ({ page, request }) => {
+  expect((await request.post("/api/demo/seed", { data: {} })).ok()).toBeTruthy();
+  await page.goto("/candidates");
+  const cv = [
+    "Riley Example",
+    "Staff Platform Engineer",
+    "riley@example.com",
+    "",
+    "Experience",
+    "Staff Platform Engineer, Orbit Systems   Mar 2020 - Present",
+    "- Ran Terraform and Kubernetes for 40 services on AWS",
+    "",
+    "Skills",
+    "Terraform, Kubernetes, AWS, Go",
+  ].join("\n");
+  await page.getByTestId("cv-input").setInputFiles({ name: "riley.txt", mimeType: "text/plain", buffer: Buffer.from(cv) });
+  await expect(page.getByText("Profile filled from your CV:")).toBeVisible();
+  await expect(page.getByText(/\d+ jobs scored/)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("Orbit Systems")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Delete Terraform" })).toBeVisible();
+  await expect(page.getByText("riley.txt")).toBeVisible();
+  await page.screenshot({ path: join(shots, "cv-filled.png"), fullPage: true });
 });
