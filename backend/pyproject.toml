@@ -19,6 +19,7 @@ dependencies = [
   "feedparser>=6.0",
   "nh3>=0.3",
   "anthropic>=2.14",
+  "cryptography>=46",
 ]
 
 [project.optional-dependencies]

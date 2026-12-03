@@ -8,8 +8,10 @@ anthropic==2.14.0
 anyio==4.16.0
 APScheduler==3.11.3
 certifi==2026.11.20
+cffi==2.1.1
 charset-normalizer==3.5.3
 click==8.5.1
+cryptography==50.0.2
 docstring_parser==0.18.0
 fastapi==0.165.0
 feedparser-sgmllib==2.1.0
@@ -31,6 +33,7 @@ packaging==26.4
 pillow==13.0.0
 psycopg-binary==3.3.9
 psycopg==3.3.9
+pycparser==3.12
 pydantic-settings==2.16.3
 pydantic==2.14.4
 pydantic_core==2.50.5

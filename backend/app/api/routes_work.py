@@ -407,7 +407,7 @@ def submit(application_id: int, body: SubmitIn, actor: CurrentActor, db: DB) -> 
     representative). JobRadar never submits anything itself."""
     a = _application(db, actor, application_id, "work")
     try:
-        change_status(db, a, "applied", body.note, actor_id=actor.user.id, policy=policy(actor.org),
+        change_status(db, a, "submitted", body.note, actor_id=actor.user.id, policy=policy(actor.org),
                       submission=Submission(method=body.method, reference=body.reference, note=body.note,
                                             submitted_at=body.submitted_at))
     except ApplicationError as exc:
@@ -447,7 +447,7 @@ def record_external(body: ExternalIn, actor: CurrentActor, db: DB) -> dict[str, 
                                actor_id=actor.user.id, bidder_id=actor.user.id if actor.role == "bidder" else None,
                                allow_similar_external=body.allow_similar)
         if body.submitted:
-            change_status(db, a, "applied", body.submitted.note, actor_id=actor.user.id, policy=None,
+            change_status(db, a, "submitted", body.submitted.note, actor_id=actor.user.id, policy=None,
                           submission=Submission(method=body.submitted.method, reference=body.submitted.reference,
                                                 note=body.submitted.note, submitted_at=body.submitted.submitted_at))
     except DuplicateApplication as exc:
@@ -468,7 +468,7 @@ def reviews(actor: ReviewerActor, db: DB, state: Literal["pending", "done", "low
     q = (select(Application).join(Candidate, Candidate.id == Application.candidate_id)
          .where(Application.organization_id == actor.org_id))  # demo data is excluded from analytics only
     if state == "pending":
-        q = q.where(Application.status == "awaiting_review")
+        q = q.where(Application.status == "draft", Application.draft_stage == "awaiting_review")
     elif state == "low_quality":
         q = q.where(Application.quality_score < float(policy(actor.org)["low_quality_threshold"]))
     else:
@@ -527,12 +527,10 @@ def review(application_id: int, body: ReviewIn, actor: ReviewerActor, db: DB) ->
         a.quality_score = body.score
         decision = "override"
     elif body.decision == "approve":
-        if a.status != "awaiting_review" and a.review_status not in ("required", "changes_requested"):
-            pass  # post-submission sample review: record it without changing the status
         a.review_status, a.reviewer_id = "approved", actor.user.id
         decision = "approved"
         try:
-            if a.status == "awaiting_review":
+            if a.status == "draft" and a.draft_stage == "awaiting_review":
                 change_status(db, a, "ready_to_apply", "Approved by reviewer", actor_id=actor.user.id, policy=pol,
                               via_review=True)
         except ApplicationError as exc:
@@ -543,7 +541,7 @@ def review(application_id: int, body: ReviewIn, actor: ReviewerActor, db: DB) ->
         a.review_status, a.reviewer_id = "changes_requested", actor.user.id
         a.rework_count += 1
         decision = "changes_requested"
-        if a.status in ("awaiting_review", "ready_to_apply"):
+        if a.status in ("draft", "ready_to_apply") and (a.status == "ready_to_apply" or a.draft_stage == "awaiting_review"):
             change_status(db, a, "preparing", "Corrections requested", actor_id=actor.user.id, policy=pol,
                           via_review=True)
     total = body.score if body.score is not None else (

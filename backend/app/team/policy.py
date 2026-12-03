@@ -32,6 +32,8 @@ DEFAULTS: dict[str, Any] = {
     "low_quality_threshold": 60,
     # Balanced bidder performance (sum to 100)
     "performance_weights": {"quality": 35, "volume": 25, "timeliness": 15, "response": 15, "compliance": 10},
+    "email_retention_days": 180,       # stored email excerpts are deleted after this many days
+    "follow_up_after_days": 7,         # no reply this long after submission -> follow-up task
     "response_cohort_days": 14,        # applications must be this old to count in response/interview rates
     "min_sample": 5,                   # below this the rate is reported but not used in performance scores
 }
@@ -65,7 +67,8 @@ def validate_update(update: dict[str, Any]) -> dict[str, Any]:
     if merged["pool_min_priority"] not in PRIORITY_ORDER:
         raise ValueError("pool_min_priority must be one of " + ", ".join(PRIORITY_ORDER))
     for key in ("claim_ttl_hours", "stale_after_hours", "max_open_per_bidder", "daily_target_default",
-                "response_cohort_days", "min_sample", "pool_max_age_days"):
+                "response_cohort_days", "min_sample", "pool_max_age_days", "email_retention_days",
+                "follow_up_after_days"):
         if not (0 < float(merged[key]) <= 10_000):
             raise ValueError(f"{key} is out of range")
     pct = merged["review"]["sample_percent"]

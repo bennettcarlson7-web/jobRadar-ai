@@ -85,6 +85,21 @@ class Settings(BaseSettings):
     job_scope: Literal["all", "remote_us"] = "remote_us"  # which postings are kept at all (collectors/scope.py)
     auto_refresh_minutes: int = 60  # opening the app re-checks sources not polled for this long
 
+    # Candidate mailbox integrations (optional). Without an encryption key and provider credentials the
+    # "Connect mailbox" buttons explain what is missing; manual email entry still works.
+    # Fernet key(s), comma-separated: the first encrypts, all decrypt (rotation).
+    token_encryption_key: SecretStr | None = None
+    google_client_id: str | None = None
+    google_client_secret: SecretStr | None = None
+    gmail_pubsub_topic: str | None = None  # projects/<project>/topics/<topic> for Gmail push notifications
+    microsoft_client_id: str | None = None
+    microsoft_client_secret: SecretStr | None = None
+    microsoft_tenant: str = "common"
+    webhook_secret: SecretStr | None = None  # shared secret in the Gmail Pub/Sub push URL (?token=)
+    email_initial_sync_days: int = 45  # how far back the first sync looks for recruitment email
+    email_retention_days: int = 180  # message excerpts are purged after this (organization policy can lower it)
+    mail_sync_minutes: int = 15  # polling fallback when push notifications are unavailable
+
     @property
     def on_vercel(self) -> bool:
         return bool(os.environ.get("VERCEL"))

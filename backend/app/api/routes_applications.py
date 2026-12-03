@@ -297,11 +297,16 @@ def add_interview(application_id: int, body: InterviewIn, db: DB, actor: Current
     if a.submission is None:
         raise HTTPException(422, "Record the submission before adding interviews")
     when = as_utc(body.scheduled_at)
-    db.add(Interview(application_id=a.id, scheduled_at=when, kind=body.kind, notes=body.notes))
+    kind = body.kind.lower()
+    stage = "final" if "final" in kind else "technical" if "tech" in kind else "screening" if "screen" in kind         else "other"
+    db.add(Interview(application_id=a.id, scheduled_at=when, kind=body.kind, notes=body.notes, stage=stage,
+                     organization_id=a.organization_id, candidate_id=a.candidate_id, status="scheduled",
+                     history=[], created_at=utcnow(), updated_at=utcnow()))
     if a.first_interview_at is None:
         a.first_interview_at = utcnow()
-    if a.status in ("applied", "recruiter_response", "screening"):
-        target = "final_interview" if "final" in body.kind.lower() else "technical_interview"
+    if a.status in ("submitted", "confirmed", "recruiter_response", "screening_requested"):
+        target = {"final": "final_interview", "technical": "technical_interview",
+                  "screening": "screening_requested"}.get(stage, "interview_scheduled")
         change_status(db, a, target, f"Interview scheduled ({body.kind})", actor_id=actor.user.id,
                       policy=policy(actor.org))
     db.commit()

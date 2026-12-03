@@ -7,11 +7,13 @@ from typing import Any
 from app.models import (
     Alert,
     Application,
+    ApplicationEvent,
     ApplicationMaterial,
     Candidate,
     CandidateExperience,
     CandidateSkill,
     Company,
+    Interview,
     JobMatch,
     JobPosting,
     JobSource,
@@ -167,10 +169,29 @@ def application_out(a: Application) -> dict[str, Any]:
             "first_interview_at": iso(a.first_interview_at), "outcome": a.outcome, "submission": a.submission,
             "quality_score": a.quality_score, "quality": a.quality, "review_status": a.review_status,
             "rework_count": a.rework_count, "duplicate_attempts": a.duplicate_attempts,
-            "events": [{"from": e.from_status, "to": e.to_status, "at": iso(e.at), "note": e.note,
-                        "actor_id": e.actor_id, "details": e.details} for e in a.events],
-            "interviews": [{"id": i.id, "scheduled_at": iso(i.scheduled_at), "kind": i.kind, "notes": i.notes}
-                           for i in a.interviews]}
+            "draft_stage": a.draft_stage, "phase": (a.draft_stage or "shortlisted") if a.status == "draft" else a.status,
+            "canonical_job_key": a.canonical_job_key,
+            "requisition_id": a.requisition_id, "employer_domain": a.employer_domain,
+            "confirmed_at": iso(a.confirmed_at), "confirmation_evidence": a.confirmation_evidence or [],
+            "status_changed_at": iso(a.status_changed_at), "status_effective_at": iso(a.status_effective_at),
+            "last_activity_at": iso(a.last_activity_at), "next_action": a.next_action,
+            "next_action_due_at": iso(a.next_action_due_at),
+            "events": [event_out(e) for e in a.events],
+            "interviews": [interview_out(i) for i in a.interviews]}
+
+
+def event_out(e: ApplicationEvent) -> dict[str, Any]:
+    return {"id": e.id, "from": e.from_status, "to": e.to_status, "at": iso(e.at),
+            "occurred_at": iso(e.occurred_at or e.at), "note": e.note, "actor_id": e.actor_id, "details": e.details,
+            "event_type": e.event_type, "source": e.source, "effect": e.effect, "confidence": e.confidence,
+            "evidence": e.evidence or [], "email_message_id": e.email_message_id}
+
+
+def interview_out(i: Interview) -> dict[str, Any]:
+    return {"id": i.id, "scheduled_at": iso(i.scheduled_at), "kind": i.kind, "notes": i.notes, "stage": i.stage,
+            "round": i.round, "status": i.status, "timezone": i.timezone, "duration_minutes": i.duration_minutes,
+            "location": i.location, "meeting_link": i.meeting_link, "contact": i.contact,
+            "history": i.history or [], "application_id": i.application_id}
 
 
 def alert_out(a: Alert) -> dict[str, Any]:

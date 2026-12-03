@@ -371,7 +371,7 @@ def test_duplicate_applications_are_prevented(team: Team) -> None:
     b1, b2 = team.c("bidder1"), team.c("bidder2")
     assert b1.post(f"/api/work/assignments/{a.id}/claim").status_code == 200
     started = b1.post(f"/api/work/assignments/{a.id}/start")
-    assert started.status_code == 200 and started.json()["application"]["status"] == "preparing"
+    assert started.status_code == 200 and started.json()["application"]["phase"] == "preparing"
     # Repeating the same action is idempotent for the same person...
     again = b1.post(f"/api/candidates/{c.id}/applications", json={"posting_id": p.id})
     assert again.status_code == 201 and again.json()["id"] == started.json()["application"]["id"]
@@ -408,7 +408,7 @@ def test_full_workflow_with_review_and_confirmed_submission(team: Team) -> None:
     assert b1.patch(f"/api/applications/{app_id}", json={"material_id": resume["id"]}).status_code == 200
     # Policy: a bidder's first applications go to a reviewer instead of straight to "ready".
     r = b1.post(f"/api/work/applications/{app_id}/status", json={"status": "ready_to_apply"})
-    assert r.status_code == 200 and r.json()["status"] == "awaiting_review" and r.json()["review_status"] == "required"
+    assert r.status_code == 200 and r.json()["phase"] == "awaiting_review" and r.json()["review_status"] == "required"
     assert b1.post(f"/api/work/applications/{app_id}/status", json={"status": "ready_to_apply"}).status_code == 422
     assert b1.post(f"/api/work/applications/{app_id}/review", json={"decision": "approve"}).status_code == 403
     pending = rv.get("/api/work/reviews").json()
@@ -418,18 +418,18 @@ def test_full_workflow_with_review_and_confirmed_submission(team: Team) -> None:
     r = rv.post(f"/api/work/applications/{app_id}/review", json={"decision": "approve", "comments": "Looks right"})
     assert r.status_code == 201 and r.json()["status"] == "ready_to_apply"
     # Opening the employer page is not a submission: APPLIED needs explicit confirmation.
-    assert b1.post(f"/api/work/applications/{app_id}/status", json={"status": "applied"}).status_code == 422
+    assert b1.post(f"/api/work/applications/{app_id}/status", json={"status": "submitted"}).status_code == 422
     assert b1.post(f"/api/work/applications/{app_id}/submit", json={"method": "employer_site"}).status_code == 422
     r = b1.post(f"/api/work/applications/{app_id}/submit",
                 json={"confirmed": True, "method": "employer_site", "reference": "Confirmation #A-123"})
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["status"] == "applied" and body["submission"]["confirmed_by"] == team.ids["bidder1"]
+    assert body["status"] == "submitted" and body["submission"]["confirmed_by"] == team.ids["bidder1"]
     assert body["quality_score"] is not None and set(body["quality"]["dimensions"]) == {
         "relevance", "accuracy", "personalization", "completeness", "timeliness"}
     assert body["match_snapshot"]["fit_score"] is not None and body["bidder_id"] == team.ids["bidder1"]
     trail = [(e["from"], e["to"], e["actor_id"]) for e in body["events"]]
-    assert trail[0][1] == "assigned" and ("ready_to_apply", "applied", team.ids["bidder1"]) in trail
+    assert trail[0][1] == "draft" and ("ready_to_apply", "submitted", team.ids["bidder1"]) in trail
     assert all(e["actor_id"] for e in body["events"])
     team.db.expire_all()
     assert team.db.get(JobAssignment, a.id).status == "completed"  # type: ignore[union-attr]
@@ -453,7 +453,7 @@ def test_changes_requested_counts_as_rework_and_reviewer_cannot_review_own(team:
     b1.post(f"/api/work/applications/{app_id}/status", json={"status": "ready_to_apply"})
     r = mgr.post(f"/api/work/applications/{app_id}/review",
                  json={"decision": "request_changes", "comments": "Wrong resume version"})
-    assert r.status_code == 201 and r.json()["status"] == "preparing" and r.json()["rework_count"] == 1
+    assert r.status_code == 201 and r.json()["phase"] == "preparing" and r.json()["rework_count"] == 1
     assert r.json()["review_status"] == "changes_requested"
 
 
@@ -464,7 +464,7 @@ def test_external_application_is_recorded_and_deduplicated(team: Team) -> None:
             "application_url": "https://jobs.globex.example/123",
             "submitted": {"confirmed": True, "method": "referral", "reference": "via friend"}}
     r = mgr.post("/api/work/applications/external", json=body)
-    assert r.status_code == 201 and r.json()["origin"] == "external" and r.json()["status"] == "applied"
+    assert r.status_code == 201 and r.json()["origin"] == "external" and r.json()["status"] == "submitted"
     dup = mgr.post("/api/work/applications/external", json={**body, "company_name": "globex"})
     assert dup.status_code == 409
     bad = mgr.post("/api/work/applications/external", json={**body, "job_title": "Other",
@@ -565,7 +565,7 @@ def test_manager_analytics_count_only_confirmed_real_submissions(team: Team) -> 
     old = (utcnow() - timedelta(days=20)).isoformat()
     b1.post(f"/api/work/applications/{app_id}/submit", json={"confirmed": True, "method": "email",
                                                              "submitted_at": old})
-    b1.post(f"/api/work/applications/{app_id}/status", json={"status": "screening"})
+    b1.post(f"/api/work/applications/{app_id}/status", json={"status": "screening_requested"})
     # Demo (synthetic) data never appears in team analytics.
     demo = _candidate(team, "Demo", is_demo=True)
     team.db.add(Application(candidate_id=demo.id, organization_id=team.org_id, company_name="Fake",

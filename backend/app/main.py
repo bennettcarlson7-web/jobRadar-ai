@@ -16,9 +16,11 @@ from app.api import (
     routes_candidates,
     routes_cron,
     routes_jobs,
+    routes_mail,
     routes_sources,
     routes_system,
     routes_team,
+    routes_tracking,
     routes_work,
 )
 from app.core.config import get_settings
@@ -75,7 +77,7 @@ def create_app(*, start_scheduler: bool | None = None) -> FastAPI:
         return {"status": "ok"}
 
     for module in (routes_system, routes_sources, routes_jobs, routes_candidates, routes_applications, routes_cron,
-                   routes_team, routes_work):
+                   routes_team, routes_work, routes_tracking, routes_mail):
         app.include_router(module.router, prefix="/api")
 
     if FRONTEND_DIST.exists():

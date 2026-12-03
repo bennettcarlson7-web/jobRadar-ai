@@ -121,7 +121,7 @@ def full_analytics(session: Session, candidate: Candidate, days: int = 30) -> di
     applied = [a for a in apps if a.applied_at is not None]
     responded = [a for a in applied if reached[a.id] & RESPONSE_STATUSES]
     interviewed = [a for a in applied if reached[a.id] & INTERVIEW_STATUSES]
-    offers = [a for a in applied if "offer" in reached[a.id]]
+    offers = [a for a in applied if "offer_received" in reached[a.id]]
     out["applications_per_day"] = _series([a.applied_at for a in applied if a.applied_at and a.applied_at >= since],
                                           since, now, candidate.timezone or "UTC")
     gaps = [(a.applied_at - a.job_published_at).total_seconds() / 3600 for a in applied

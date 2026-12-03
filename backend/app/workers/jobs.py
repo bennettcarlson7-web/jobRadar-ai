@@ -6,6 +6,7 @@ import asyncio
 import logging
 import time
 from datetime import timedelta
+from typing import Any
 
 from sqlalchemy import delete, exists, select, update
 
@@ -42,6 +43,7 @@ def collection_tick(source_ids: list[int] | None = None, force: bool = False, *,
     out: dict[str, object] = {"sources": len(results), "failed": sum(1 for r in results if r.status == "failed")}
     out["matching"] = matching_tick(deadline=deadline)
     out["team"] = team_tick(daily=False)
+    out["tracking"] = tracking_tick(daily=False)
     return out
 
 
@@ -79,6 +81,7 @@ def maintenance_tick() -> None:
         logger.exception("maintenance tick failed")
     rematch_changed_profiles()
     team_tick(daily=True)
+    tracking_tick(daily=True)
 
 
 def rematch_changed_profiles(*, budget_seconds: float = 60.0, max_candidates: int = 10) -> int:
@@ -108,6 +111,34 @@ def rematch_changed_profiles(*, budget_seconds: float = 60.0, max_candidates: in
     except Exception:
         logger.exception("profile rematch failed")
     return done
+
+
+def tracking_tick(*, daily: bool, seconds: float = 45.0) -> dict[str, Any]:
+    """Application tracking: poll mailboxes that are due (fallback for push), drain the event queue, create
+    time-based action-center tasks; daily also renew push subscriptions, apply email retention and prune the
+    queue. Every step is idempotent."""
+    from app.mail import sync as mail_sync
+    from app.models import CandidateEmailConnection, Organization
+    from app.team.policy import policy
+    from app.tracking import pipeline, queue, tasks
+
+    out: dict[str, Any] = {}
+    try:
+        with session_scope() as s:
+            out["mail_polls"] = mail_sync.schedule_due(s)
+            s.commit()
+            out["queue"] = pipeline.run(s, limit=200, seconds=seconds)
+            out["tasks"] = tasks.sweep(s)
+            if daily:
+                for conn in s.scalars(select(CandidateEmailConnection).where(
+                        CandidateEmailConnection.status == "active")).all():
+                    mail_sync.ensure_subscription(s, conn)
+                days = [int(policy(o).get("email_retention_days", 180)) for o in s.scalars(select(Organization))]
+                out["purged"] = mail_sync.purge_expired(s, min(days) if days else None)
+                out["queue_pruned"] = queue.prune(s)
+    except Exception:
+        logger.exception("tracking tick failed")
+    return out
 
 
 def team_tick(*, daily: bool) -> dict[str, int]:

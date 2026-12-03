@@ -44,6 +44,14 @@ KINDS = {
     "application_submitted": "Application submitted",
     "recruiter_response": "Recruiter response",
     "interview_scheduled": "Interview scheduled",
+    "application_confirmed": "Application confirmed by employer",
+    "assessment_requested": "Assessment requested",
+    "offer_received": "Offer received",
+    "application_rejected": "Application rejected",
+    "interview_update": "Interview update",
+    "email_review_needed": "Email event needs review",
+    "mailbox_sync_failed": "Mailbox sync failing",
+    "task_assigned": "New action item",
 }
 
 
@@ -128,10 +136,13 @@ def review_completed(db: Session, app: Application, decision: str, review_id: in
 # --- Status-driven (reviewers, candidates) ------------------------------------------------------
 
 def on_application_status(db: Session, app: Application, previous: str) -> None:
-    if app.status == previous:
+    from app.applications.states import phase
+
+    current = phase(app)
+    if current == previous:
         return
     what = f"{app.job_title} at {app.company_name}"
-    if app.status == "awaiting_review":
+    if current == "awaiting_review":
         reasons = ", ".join((app.quality or {}).get("review_reasons", [])[:3])
         for uid in members(db, app.organization_id, "reviewer", "manager"):
             if uid == app.bidder_id:
@@ -139,16 +150,28 @@ def on_application_status(db: Session, app: Application, previous: str) -> None:
             notify_user(db, user_id=uid, org_id=app.organization_id, kind="review_requested",
                         title=f"Review requested: {what}", body=reasons, link=f"/reviews?application={app.id}",
                         entity=("application", app.id), dedupe_key=f"review-req:{app.id}:{app.rework_count}:{uid}")
-    c = db.get(Candidate, app.candidate_id)
-    if c is None or c.user_id is None:
+    kind = {"submitted": "application_submitted", "confirmed": "application_confirmed",
+            "recruiter_response": "recruiter_response", "screening_requested": "recruiter_response",
+            "interview_scheduled": "interview_scheduled", "technical_assessment": "assessment_requested",
+            "technical_interview": "interview_scheduled", "final_interview": "interview_scheduled",
+            "offer_received": "offer_received", "rejected": "application_rejected"}.get(app.status)
+    if not kind:
         return
-    kind = {"applied": "application_submitted", "recruiter_response": "recruiter_response",
-            "screening": "recruiter_response", "technical_interview": "interview_scheduled",
-            "final_interview": "interview_scheduled"}.get(app.status)
-    if kind:
-        notify_user(db, user_id=c.user_id, org_id=app.organization_id, kind=kind,
-                    title=f"{KINDS[kind]}: {what}", link=f"/applications?application={app.id}",
-                    entity=("application", app.id), dedupe_key=f"cand:{kind}:{app.id}:{app.status}")
+    link = f"/applications?application={app.id}"
+    c = db.get(Candidate, app.candidate_id)
+    recipients: set[int] = set()
+    if c is not None and c.user_id is not None:
+        recipients.add(c.user_id)
+    # Employer-side news also goes to the responsible bidder and, for outcomes, to managers.
+    if app.status not in ("submitted",) and app.bidder_id:
+        recipients.add(app.bidder_id)
+    if app.status in ("offer_received", "final_interview"):
+        recipients.update(members(db, app.organization_id, "manager"))
+    who = f"{c.label} · " if c is not None else ""
+    for uid in recipients:
+        notify_user(db, user_id=uid, org_id=app.organization_id, kind=kind,
+                    title=f"{KINDS[kind]}: {who}{what}", link=link,
+                    entity=("application", app.id), dedupe_key=f"app:{kind}:{app.id}:{app.status}:{uid}")
 
 
 def materials_for_approval(db: Session, c: Candidate, posting_id: int | None, material_ids: list[int]) -> None:

@@ -173,7 +173,7 @@ def overview(db: Session, org: Organization, f: Filters, tz: str = "UTC") -> dic
                                           "priority, for jobs first seen today"),
         "applications_today": metric(len(today_apps), None, "Verified submissions recorded today"),
         "applications_submitted": metric(len(submitted), None, "Verified submissions in the date range"),
-        "awaiting_review": metric(sum(1 for a in apps if a.status == "awaiting_review"), None,
+        "awaiting_review": metric(sum(1 for a in apps if a.draft_stage == "awaiting_review" and a.status == "draft"), None,
                                   "Applications waiting for a reviewer now"),
         "recruiter_responses": metric(len(responded), None, "Applications with a first recruiter response in the "
                                       "date range"),
@@ -267,7 +267,7 @@ def bidder_table(db: Session, org: Organization, f: Filters, apps: list[Applicat
         rows.append({
             "bidder_id": uid, "name": name, "assigned_candidates": cands.get(uid, 0),
             "assigned_opportunities": open_work.get(uid, 0), "completed_applications": len(completed.get(uid, [])),
-            "verified_submissions": len(sub), "awaiting_review": sum(1 for a in mine if a.status == "awaiting_review"),
+            "verified_submissions": len(sub), "awaiting_review": sum(1 for a in mine if a.status == "draft" and a.draft_stage == "awaiting_review"),
             "quality_score": _avg(q), "avg_completion_hours": _avg(completed.get(uid, [])),
             "recruiter_responses": responses, "interviews": interviews,
             "response_rate": round(responses / len(cohort), 3) if cohort else None, "cohort_size": len(cohort),
@@ -314,7 +314,7 @@ def candidate_table(db: Session, org: Organization, f: Filters, apps: list[Appli
             "qualified_opportunities": qualified.get(c.id, 0), "applications_submitted": len(sub),
             "recruiter_responses": sum(1 for a in sub if a.recruiter_response_at),
             "interviews": sum(1 for a in sub if a.first_interview_at),
-            "offers": sum(1 for a in mine if a.status == "offer"),
+            "offers": sum(1 for a in mine if a.status == "offer_received"),
             "pipeline": dict(Counter(a.status for a in mine)),
             "daily_target": c.daily_target,
         })

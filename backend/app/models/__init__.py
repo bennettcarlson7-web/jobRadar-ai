@@ -471,11 +471,14 @@ class SavedSearch(Base):
 
 # --- Applications -------------------------------------------------------------------------------
 
+# Overall application status (the 14-state tracking model). Interview rounds and scheduling are tracked
+# separately in `interviews`; preparation detail while DRAFT lives in `applications.draft_stage`.
 APPLICATION_STATUSES = [
-    "discovered", "shortlisted", "assigned", "preparing", "awaiting_review", "ready_to_apply", "applied",
-    "recruiter_response", "screening", "technical_interview", "final_interview", "offer", "rejected", "withdrawn",
-    "closed",
+    "draft", "ready_to_apply", "submitted", "confirmed", "recruiter_response", "screening_requested",
+    "interview_scheduled", "technical_assessment", "technical_interview", "final_interview", "offer_received",
+    "rejected", "withdrawn", "closed",
 ]
+DRAFT_STAGES = ("shortlisted", "preparing", "awaiting_review")
 
 # One active assignment per candidate-job pair: enforced by a partial unique index.
 ACTIVE_ASSIGNMENT_STATUSES = ("unassigned", "assigned", "claimed", "in_progress", "awaiting_review",
@@ -520,7 +523,13 @@ class JobAssignment(Base):
 class Application(Base):
     __tablename__ = "applications"
     __table_args__ = (UniqueConstraint("candidate_id", "posting_id", name="uq_applications_candidate_posting"),
-                      Index("ix_applications_org_status", "organization_id", "status"))
+                      # One application per candidate and canonical vacancy (reposts/duplicates share the key).
+                      UniqueConstraint("candidate_id", "canonical_job_key", name="uq_applications_candidate_job"),
+                      Index("ix_applications_org_status", "organization_id", "status"),
+                      Index("ix_applications_candidate_status", "candidate_id", "status"),
+                      Index("ix_applications_bidder_status", "bidder_id", "status"),
+                      Index("ix_applications_requisition", "requisition_id"),
+                      Index("ix_applications_last_activity", "organization_id", "last_activity_at"))
     id: Mapped[int] = mapped_column(primary_key=True)
     candidate_id: Mapped[int] = mapped_column(ForeignKey("candidates.id", ondelete="CASCADE"), index=True)
     posting_id: Mapped[int | None] = mapped_column(ForeignKey("job_postings.id", ondelete="SET NULL"))
@@ -545,7 +554,20 @@ class Application(Base):
     duplicate_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     company_name: Mapped[str] = mapped_column(String(200))
     job_title: Mapped[str] = mapped_column(String(300))
-    status: Mapped[str] = mapped_column(String(30), default="discovered", index=True)
+    status: Mapped[str] = mapped_column(String(30), default="draft", index=True)
+    draft_stage: Mapped[str | None] = mapped_column(String(20))  # shortlisted|preparing|awaiting_review
+    # posting:<canonical posting id> for JobRadar vacancies, ext:<hash of employer+title> for outside ones.
+    canonical_job_key: Mapped[str | None] = mapped_column(String(200))
+    requisition_id: Mapped[str | None] = mapped_column(String(200))  # employer's requisition / application ref
+    employer_domain: Mapped[str | None] = mapped_column(String(200))  # e.g. acme.com, used to match email
+    confirmed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    # Evidence the employer received it: [{kind: email|reference|screenshot_note, ref, at, by}]
+    confirmation_evidence: Mapped[list[dict[str, Any]]] = mapped_column(Json, default=list, server_default="[]")
+    status_changed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())  # when we recorded the change
+    status_effective_at: Mapped[datetime | None] = mapped_column(UTCDateTime())  # when it happened
+    last_activity_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    next_action: Mapped[str | None] = mapped_column(String(300))
+    next_action_due_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     resume_version_id: Mapped[int | None] = mapped_column(ForeignKey("resume_versions.id", ondelete="SET NULL"))
     material_id: Mapped[int | None] = mapped_column(ForeignKey("application_materials.id", ondelete="SET NULL"))
     application_url: Mapped[str | None] = mapped_column(String(1000))
@@ -559,21 +581,55 @@ class Application(Base):
     created_at: Mapped[datetime] = _now_col()
     updated_at: Mapped[datetime] = _now_col()
     events: Mapped[list[ApplicationEvent]] = relationship(cascade="all, delete-orphan",
-                                                           order_by="ApplicationEvent.at")
+                                                           order_by="(ApplicationEvent.occurred_at, ApplicationEvent.id)")
     interviews: Mapped[list[Interview]] = relationship(cascade="all, delete-orphan",
                                                        order_by="Interview.scheduled_at")
 
 
 class ApplicationEvent(Base):
+    """One entry in an application's timeline: a status change, an observed email event, an interview or
+    assessment update, a note or a correction. `idempotency_key` makes retries and duplicate deliveries safe."""
     __tablename__ = "application_events"
+    __table_args__ = (Index("ix_application_events_app_occurred", "application_id", "occurred_at"),
+                      Index("ix_application_events_org_id", "organization_id", "id"),
+                      Index("ix_application_events_candidate", "candidate_id", "occurred_at"))
     id: Mapped[int] = mapped_column(primary_key=True)
     application_id: Mapped[int] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), index=True)
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"))
+    candidate_id: Mapped[int | None] = mapped_column(ForeignKey("candidates.id", ondelete="CASCADE"))
     from_status: Mapped[str | None] = mapped_column(String(30))
     to_status: Mapped[str] = mapped_column(String(30))
-    at: Mapped[datetime] = _now_col()
+    at: Mapped[datetime] = _now_col()  # when JobRadar recorded it
+    occurred_at: Mapped[datetime | None] = mapped_column(UTCDateTime())  # when it happened (email date, etc.)
+    event_type: Mapped[str] = mapped_column(String(40), default="status_change", server_default="status_change")
+    source: Mapped[str] = mapped_column(String(20), default="manual", server_default="manual")  # manual|email|system|correction|import
+    effect: Mapped[str] = mapped_column(String(20), default="applied", server_default="applied")  # applied|recorded|superseded
+    confidence: Mapped[float | None] = mapped_column(Float)
+    evidence: Mapped[list[dict[str, Any]] | None] = mapped_column(Json)
+    email_message_id: Mapped[int | None] = mapped_column(ForeignKey("email_messages.id", ondelete="SET NULL"))
+    idempotency_key: Mapped[str | None] = mapped_column(String(200), unique=True)
     note: Mapped[str | None] = mapped_column(String(500))
     actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     details: Mapped[dict[str, Any] | None] = mapped_column(Json)
+
+
+class ApplicationStatusHistory(Base):
+    """Every change of an application's overall status (the status column's audit trail)."""
+    __tablename__ = "application_status_history"
+    __table_args__ = (Index("ix_status_history_app", "application_id", "changed_at"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    application_id: Mapped[int] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"))
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"))
+    candidate_id: Mapped[int | None] = mapped_column(ForeignKey("candidates.id", ondelete="CASCADE"), index=True)
+    from_status: Mapped[str | None] = mapped_column(String(30))
+    to_status: Mapped[str] = mapped_column(String(30))
+    changed_at: Mapped[datetime] = _now_col()
+    effective_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    event_id: Mapped[int | None] = mapped_column(ForeignKey("application_events.id", ondelete="SET NULL"))
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    source: Mapped[str] = mapped_column(String(20), default="manual")
+    reason: Mapped[str | None] = mapped_column(String(500))
+    is_correction: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
 
 
 class ApplicationReview(Base):
@@ -594,12 +650,46 @@ class ApplicationReview(Base):
 
 
 class Interview(Base):
+    """An interview round. Its scheduling lifecycle is separate from the application's overall status."""
     __tablename__ = "interviews"
     id: Mapped[int] = mapped_column(primary_key=True)
     application_id: Mapped[int] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), index=True)
-    scheduled_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"))
+    candidate_id: Mapped[int | None] = mapped_column(ForeignKey("candidates.id", ondelete="CASCADE"), index=True)
+    scheduled_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), index=True)  # None: time not agreed yet
     kind: Mapped[str] = mapped_column(String(60), default="interview")
+    stage: Mapped[str] = mapped_column(String(20), default="other", server_default="other")  # screening|technical|final|other
+    round: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    status: Mapped[str] = mapped_column(String(20), default="scheduled", server_default="scheduled")  # requested|scheduled|rescheduled|completed|cancelled
+    timezone: Mapped[str | None] = mapped_column(String(60))
+    duration_minutes: Mapped[int | None] = mapped_column(Integer)
+    location: Mapped[str | None] = mapped_column(String(500))
+    meeting_link: Mapped[str | None] = mapped_column(String(1000))
+    contact: Mapped[dict[str, Any] | None] = mapped_column(Json)
+    history: Mapped[list[dict[str, Any]]] = mapped_column(Json, default=list, server_default="[]")
+    source_event_id: Mapped[int | None] = mapped_column(ForeignKey("application_events.id", ondelete="SET NULL"))
     notes: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), default=utcnow)
+    updated_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+class Assessment(Base):
+    """A take-home or online assessment the employer requested."""
+    __tablename__ = "assessments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    application_id: Mapped[int] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), index=True)
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"))
+    candidate_id: Mapped[int | None] = mapped_column(ForeignKey("candidates.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(60), default="assessment")
+    platform: Mapped[str | None] = mapped_column(String(100))
+    link: Mapped[str | None] = mapped_column(String(1000))
+    received_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    deadline_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending|submitted|completed|expired|cancelled
+    source_event_id: Mapped[int | None] = mapped_column(ForeignKey("application_events.id", ondelete="SET NULL"))
+    notes: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _now_col()
+    updated_at: Mapped[datetime] = _now_col()
 
 
 class ApplicationMaterial(Base):
@@ -730,6 +820,181 @@ class FeedEvent(Base):
     owner_id: Mapped[int | None] = mapped_column(Integer, index=True)
     organization_id: Mapped[int | None] = mapped_column(Integer, index=True)  # None = visible to everyone
     payload: Mapped[dict[str, Any]] = mapped_column(Json, default=dict)
+
+
+# --- Application tracking: mailboxes, email events, review queue, tasks -----------------------------
+
+class CandidateEmailConnection(Base):
+    """A mailbox the candidate connected through OAuth. Tokens are encrypted at rest (app/core/crypto.py);
+    passwords are never requested or stored. Revoking deletes the tokens and stops all syncing."""
+    __tablename__ = "candidate_email_connections"
+    __table_args__ = (UniqueConstraint("candidate_id", "provider", name="uq_email_connections_candidate_provider"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    candidate_id: Mapped[int] = mapped_column(ForeignKey("candidates.id", ondelete="CASCADE"), index=True)
+    provider: Mapped[str] = mapped_column(String(12))  # gmail|outlook
+    email_address: Mapped[str] = mapped_column(String(320))
+    status: Mapped[str] = mapped_column(String(16), default="active")  # active|needs_reauth|error|revoked
+    scopes: Mapped[list[str]] = mapped_column(Json, default=list)
+    access_token_enc: Mapped[str | None] = mapped_column(Text)
+    refresh_token_enc: Mapped[str | None] = mapped_column(Text)
+    token_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    consented_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    consented_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    revoked_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    subscription_id: Mapped[str | None] = mapped_column(String(300))
+    subscription_secret_hash: Mapped[str | None] = mapped_column(String(64))  # Graph clientState, hashed
+    subscription_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    last_sync_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    last_success_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    last_error: Mapped[str | None] = mapped_column(String(500))
+    consecutive_failures: Mapped[int] = mapped_column(Integer, default=0)
+    messages_synced: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = _now_col()
+    updated_at: Mapped[datetime] = _now_col()
+
+
+class EmailSyncCheckpoint(Base):
+    """Where incremental sync resumes: Gmail historyId or a Microsoft Graph deltaLink."""
+    __tablename__ = "email_sync_checkpoints"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    connection_id: Mapped[int] = mapped_column(ForeignKey("candidate_email_connections.id", ondelete="CASCADE"),
+                                               unique=True)
+    cursor: Mapped[str | None] = mapped_column(Text)
+    initial_sync: Mapped[str] = mapped_column(String(12), default="pending")  # pending|running|done
+    backfill_page_token: Mapped[str | None] = mapped_column(Text)
+    backfill_since: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    last_full_sync_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    last_incremental_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    updated_at: Mapped[datetime] = _now_col()
+
+
+class EmailMessage(Base):
+    """A recruitment-related message observed in a candidate's mailbox (or pasted in manually).
+
+    Only messages that pass the relevance filter keep their subject and a bounded body excerpt; unrelated
+    messages keep only their provider id (for de-duplication) and no content. Excerpts are purged after the
+    organization's retention period."""
+    __tablename__ = "email_messages"
+    __table_args__ = (
+        UniqueConstraint("candidate_id", "provider", "provider_message_id", name="uq_email_messages_provider_id"),
+        Index("ix_email_messages_candidate_thread", "candidate_id", "thread_id"),
+        Index("ix_email_messages_candidate_received", "candidate_id", "received_at"),
+        Index("ix_email_messages_internet_id", "internet_message_id"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    candidate_id: Mapped[int] = mapped_column(ForeignKey("candidates.id", ondelete="CASCADE"))
+    connection_id: Mapped[int | None] = mapped_column(ForeignKey("candidate_email_connections.id", ondelete="SET NULL"))
+    provider: Mapped[str] = mapped_column(String(12))  # gmail|outlook|manual
+    provider_message_id: Mapped[str] = mapped_column(String(300))
+    thread_id: Mapped[str | None] = mapped_column(String(300))
+    internet_message_id: Mapped[str | None] = mapped_column(String(500))
+    in_reply_to: Mapped[str | None] = mapped_column(String(500))
+    from_address: Mapped[str | None] = mapped_column(String(320))
+    from_name: Mapped[str | None] = mapped_column(String(200))
+    from_domain: Mapped[str | None] = mapped_column(String(200))
+    subject: Mapped[str | None] = mapped_column(String(500))
+    snippet: Mapped[str | None] = mapped_column(String(500))
+    body_excerpt: Mapped[str | None] = mapped_column(Text)
+    received_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    relevance: Mapped[str] = mapped_column(String(12), default="unknown")  # relevant|unrelated|unknown
+    status: Mapped[str] = mapped_column(String(16), default="new", index=True)  # new|matched|pending_review|ignored|failed
+    event_type: Mapped[str | None] = mapped_column(String(40))
+    confidence: Mapped[float | None] = mapped_column(Float)
+    classifier: Mapped[str | None] = mapped_column(String(20))  # rules|ai
+    classification: Mapped[dict[str, Any] | None] = mapped_column(Json)
+    application_id: Mapped[int | None] = mapped_column(ForeignKey("applications.id", ondelete="SET NULL"), index=True)
+    content_hash: Mapped[str | None] = mapped_column(String(64))
+    added_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    purged_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    created_at: Mapped[datetime] = _now_col()
+
+
+class EventQueueItem(Base):
+    """Durable inbound work queue: provider notifications, sync requests, messages to process, manual events.
+    `idempotency_key` drops repeated webhooks; claims use compare-and-set so concurrent workers never double
+    process an item."""
+    __tablename__ = "event_queue"
+    __table_args__ = (Index("ix_event_queue_due", "status", "available_at"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int | None] = mapped_column(Integer)
+    candidate_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    kind: Mapped[str] = mapped_column(String(30))  # provider_notification|sync_mailbox|process_message
+    idempotency_key: Mapped[str] = mapped_column(String(250), unique=True)
+    payload: Mapped[dict[str, Any]] = mapped_column(Json, default=dict)
+    status: Mapped[str] = mapped_column(String(12), default="pending")  # pending|processing|done|failed|dead
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    available_at: Mapped[datetime] = _now_col()
+    locked_until: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    last_error: Mapped[str | None] = mapped_column(String(500))
+    result: Mapped[dict[str, Any] | None] = mapped_column(Json)
+    created_at: Mapped[datetime] = _now_col()
+    processed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+
+
+class ApplicationEventMatch(Base):
+    """How an email event was (or could be) associated with an application, with the signals used."""
+    __tablename__ = "application_event_matches"
+    __table_args__ = (UniqueConstraint("email_message_id", "application_id", name="uq_event_matches_message_app"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email_message_id: Mapped[int] = mapped_column(ForeignKey("email_messages.id", ondelete="CASCADE"), index=True)
+    candidate_id: Mapped[int] = mapped_column(ForeignKey("candidates.id", ondelete="CASCADE"))
+    application_id: Mapped[int | None] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), index=True)
+    method: Mapped[str] = mapped_column(String(30))  # thread|reference|domain|title|fuzzy|manual
+    score: Mapped[float] = mapped_column(Float)
+    signals: Mapped[dict[str, Any]] = mapped_column(Json, default=dict)
+    decision: Mapped[str] = mapped_column(String(16))  # auto_linked|candidate|confirmed|rejected
+    decided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    decided_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    created_at: Mapped[datetime] = _now_col()
+
+
+class EventReviewItem(Base):
+    """An email event JobRadar would not apply on its own: unmatched, ambiguous, low confidence, a possible
+    external application, or a status change that conflicts with the timeline. A person decides."""
+    __tablename__ = "event_review_queue"
+    __table_args__ = (Index("ix_event_review_org_status", "organization_id", "status"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"))
+    candidate_id: Mapped[int] = mapped_column(ForeignKey("candidates.id", ondelete="CASCADE"), index=True)
+    email_message_id: Mapped[int | None] = mapped_column(ForeignKey("email_messages.id", ondelete="CASCADE"))
+    application_id: Mapped[int | None] = mapped_column(ForeignKey("applications.id", ondelete="SET NULL"))
+    kind: Mapped[str] = mapped_column(String(24))  # unmatched|ambiguous|low_confidence|external_confirmation|conflict
+    reason: Mapped[str] = mapped_column(String(500), default="")
+    proposal: Mapped[dict[str, Any]] = mapped_column(Json, default=dict)  # event_type, status, candidates...
+    status: Mapped[str] = mapped_column(String(12), default="open")  # open|resolved|dismissed
+    resolution: Mapped[str | None] = mapped_column(String(40))
+    resolved_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    resolved_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    dedupe_key: Mapped[str] = mapped_column(String(200), unique=True)
+    created_at: Mapped[datetime] = _now_col()
+
+
+class FollowUpTask(Base):
+    """Action center item. Suggested drafts are never sent by JobRadar; a person sends them."""
+    __tablename__ = "follow_up_tasks"
+    __table_args__ = (Index("ix_follow_up_tasks_org_status_due", "organization_id", "status", "due_at"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"))
+    candidate_id: Mapped[int | None] = mapped_column(ForeignKey("candidates.id", ondelete="CASCADE"), index=True)
+    application_id: Mapped[int | None] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(30))
+    title: Mapped[str] = mapped_column(String(300))
+    details: Mapped[str] = mapped_column(Text, default="")
+    due_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    priority: Mapped[str] = mapped_column(String(8), default="normal")  # high|normal|low
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    status: Mapped[str] = mapped_column(String(10), default="open")  # open|done|dismissed
+    source_type: Mapped[str | None] = mapped_column(String(30))
+    source_id: Mapped[int | None] = mapped_column(Integer)
+    draft: Mapped[dict[str, Any] | None] = mapped_column(Json)  # {subject, body, grounded_on: [...]}
+    dedupe_key: Mapped[str] = mapped_column(String(200), unique=True)
+    created_at: Mapped[datetime] = _now_col()
+    updated_at: Mapped[datetime] = _now_col()
+    completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    completed_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
 
 # --- Match invalidation ------------------------------------------------------------------------

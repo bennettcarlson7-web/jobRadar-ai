@@ -233,7 +233,7 @@ def start(db: Session, a: JobAssignment, user_id: int) -> Application:
     c = db.get(Candidate, a.candidate_id)
     assert c is not None
     try:
-        app = create_application(db, c, a.posting, status="assigned", actor_id=user_id, bidder_id=user_id)
+        app = create_application(db, c, a.posting, status="shortlisted", actor_id=user_id, bidder_id=user_id)
     except DuplicateApplication as exc:
         if exc.existing.bidder_id not in (None, user_id):
             raise AssignmentError(str(exc)) from exc
@@ -242,7 +242,7 @@ def start(db: Session, a: JobAssignment, user_id: int) -> Application:
     app.assigned_at = app.assigned_at or a.assigned_at
     if a.application_id != app.id:
         a.application_id = app.id
-    if app.status in ("discovered", "shortlisted", "assigned"):
+    if app.status == "draft" and app.draft_stage in (None, "shortlisted"):
         change_status(db, app, "preparing", actor_id=user_id)
     return app
 
@@ -307,9 +307,11 @@ def sync_from_application(db: Session, app: Application) -> None:
                                               JobAssignment.status.in_(ACTIVE_ASSIGNMENT_STATUSES)))
     if a is None:
         return
-    target: str | None = _FROM_APPLICATION.get(app.status)
+    from app.applications.states import phase
+
+    target: str | None = _FROM_APPLICATION.get(phase(app))
     extra: dict[str, Any] = {}
-    if app.submission is not None or app.status == "applied":
+    if app.submission is not None or app.status == "submitted":
         target, extra = "completed", {"completed_at": utcnow()}
     elif app.status in ("withdrawn", "closed", "rejected"):
         target, extra = "released", {"released_reason": f"Application {app.status}"}
