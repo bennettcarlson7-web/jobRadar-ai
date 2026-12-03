@@ -9,12 +9,12 @@ from email.message import EmailMessage
 from typing import Any
 
 import httpx
-from sqlalchemy import and_, select, update
+from sqlalchemy import and_, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.timeutil import to_zone, utcnow
+from app.core.timeutil import retry_after_seconds, to_zone, utcnow
 from app.models import Alert, Candidate, NotificationDelivery
 from app.services.settings import get_setting
 
@@ -24,9 +24,10 @@ SENDING_LEASE = timedelta(minutes=10)
 
 
 class DeliveryError(Exception):
-    def __init__(self, message: str, retryable: bool = True):
+    def __init__(self, message: str, retryable: bool = True, retry_after: float | None = None):
         super().__init__(message)
         self.retryable = retryable
+        self.retry_after = retry_after  # seconds the service asked us to wait (rate limits)
 
 
 def _fmt_time(iso: str | None, tz: str) -> str:
@@ -96,7 +97,13 @@ def send_telegram(chat_id: str, text: str) -> None:
     except httpx.HTTPError as exc:
         raise DeliveryError("Telegram connection error") from exc
     if resp.status_code == 429 or resp.status_code >= 500:
-        raise DeliveryError(f"Telegram HTTP {resp.status_code}")
+        wait = None
+        try:
+            wait = retry_after_seconds(str((resp.json().get("parameters") or {}).get("retry_after") or ""))
+        except ValueError:
+            pass
+        raise DeliveryError(f"Telegram HTTP {resp.status_code}",
+                            retry_after=wait or retry_after_seconds(resp.headers.get("retry-after")))
     if resp.status_code >= 400:
         raise DeliveryError(f"Telegram rejected the message (HTTP {resp.status_code})", retryable=False)
 
@@ -110,7 +117,7 @@ def send_slack(text: str) -> None:
     except httpx.HTTPError as exc:
         raise DeliveryError("Slack connection error") from exc
     if resp.status_code == 429 or resp.status_code >= 500:
-        raise DeliveryError(f"Slack HTTP {resp.status_code}")
+        raise DeliveryError(f"Slack HTTP {resp.status_code}", retry_after=retry_after_seconds(resp.headers.get("retry-after")))
     if resp.status_code >= 400:
         raise DeliveryError(f"Slack rejected the message (HTTP {resp.status_code})", retryable=False)
 
@@ -172,7 +179,9 @@ def deliver_pending(session_factory: Any, *, limit: int = 50) -> dict[str, int]:
                 d.last_error = str(exc)[:500]
                 if exc.retryable and d.attempts < MAX_ATTEMPTS:
                     d.status = "pending"
-                    d.next_attempt_at = utcnow() + timedelta(minutes=2 ** d.attempts)
+                    backoff = timedelta(minutes=2 ** d.attempts)
+                    asked = timedelta(seconds=exc.retry_after) if exc.retry_after is not None else backoff
+                    d.next_attempt_at = utcnow() + max(backoff, asked)
                     stats["retrying"] += 1
                 else:
                     d.status = "skipped" if not exc.retryable else "failed"
@@ -227,3 +236,37 @@ def build_digests(session: Session) -> int:
         for a in alerts:
             a.digest_delivery_id = first_id or 0  # 0 = included in an in-app-only digest
     return created
+
+
+def retry_failed(session: Session, candidate_id: int) -> int:
+    """Give deliveries that ran out of attempts another bounded round (the person asked to). Their keys are
+    unchanged and they were never sent, so this can't produce duplicates."""
+    res = session.execute(update(NotificationDelivery).where(
+        NotificationDelivery.candidate_id == candidate_id, NotificationDelivery.status == "failed",
+    ).values(status="pending", attempts=0, next_attempt_at=utcnow()))
+    return int(getattr(res, "rowcount", 0) or 0)
+
+
+def delivery_summary(session: Session, c: Candidate) -> dict[str, Any]:
+    """Notification status for the dashboard: what's set up and how recent deliveries went."""
+    s = get_settings()
+    since = utcnow() - timedelta(days=7)
+    rows = session.execute(select(NotificationDelivery.status, func.count()).where(
+        NotificationDelivery.candidate_id == c.id, NotificationDelivery.created_at >= since,
+    ).group_by(NotificationDelivery.status)).all()
+    counts = {status: n for status, n in rows}
+    last_problem = session.scalar(select(NotificationDelivery.last_error).where(
+        NotificationDelivery.candidate_id == c.id, NotificationDelivery.status.in_(("failed", "skipped")),
+    ).order_by(NotificationDelivery.id.desc()).limit(1))
+    ch = c.channels or {}
+    server = {"email": bool(s.smtp_host and s.smtp_from), "telegram": bool(s.telegram_bot_token),
+              "slack": bool(s.slack_webhook_url)}
+    profile = {"email": bool(ch.get("email")), "telegram": bool(ch.get("telegram_chat_id")), "slack": bool(ch.get("slack"))}
+    return {
+        "channels": [{"channel": k, "on_profile": profile[k], "server_ready": server[k]} for k in server],
+        "active": [k for k in server if profile[k] and server[k]],
+        "last_7_days": {k: counts.get(k, 0) for k in ("sent", "pending", "sending", "failed", "skipped")},
+        "last_problem": last_problem,
+        "unread_alerts": session.scalar(select(func.count()).select_from(Alert).where(
+            Alert.candidate_id == c.id, Alert.read_at.is_(None))) or 0,
+    }

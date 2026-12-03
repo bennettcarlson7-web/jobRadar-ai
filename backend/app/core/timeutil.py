@@ -6,6 +6,25 @@ from email.utils import parsedate_to_datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
+def retry_after_seconds(value: str | None, *, cap: float = 3600.0) -> float | None:
+    """Parse an HTTP Retry-After value (seconds, or an HTTP date) into seconds from now, capped."""
+    if not value:
+        return None
+    try:
+        return max(0.0, min(float(value), cap))
+    except ValueError:
+        pass
+    from email.utils import parsedate_to_datetime
+
+    try:
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return max(0.0, min((when - datetime.now(UTC)).total_seconds(), cap))
+
+
 def utcnow() -> datetime:
     return datetime.now(UTC)
 

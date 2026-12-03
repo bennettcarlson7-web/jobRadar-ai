@@ -13,6 +13,7 @@ import httpx
 
 from app.core.logging import log
 from app.core.security import UnsafeURLError, validate_public_url
+from app.core.timeutil import retry_after_seconds
 
 logger = logging.getLogger("jobradar.http")
 RETRY_STATUSES = {408, 425, 429, 500, 502, 503, 504}
@@ -130,10 +131,4 @@ class HttpClient:
 
     @staticmethod
     def _retry_after(resp: httpx.Response) -> float | None:
-        value = resp.headers.get("retry-after")
-        if not value:
-            return None
-        try:
-            return min(float(value), 120.0)
-        except ValueError:
-            return None
+        return retry_after_seconds(resp.headers.get("retry-after"), cap=120.0)

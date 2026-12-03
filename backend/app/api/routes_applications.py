@@ -23,7 +23,14 @@ from app.models import (
     JobPosting,
     NotificationDelivery,
 )
-from app.notifications.service import DeliveryError, send_email, send_slack, send_telegram
+from app.notifications.service import (
+    DeliveryError,
+    delivery_summary,
+    retry_failed,
+    send_email,
+    send_slack,
+    send_telegram,
+)
 from app.resumes.export import resume_docx, resume_pdf, text_docx, text_pdf
 from app.resumes.tailor import TailorError, tailor_resume, verify_material
 
@@ -257,6 +264,18 @@ def list_alerts(c: OwnedCandidate, db: DB, unread_only: bool = False, limit: int
                             .order_by(NotificationDelivery.id.desc()).limit(100)).all()
     unread = sum(1 for a in alerts if a.read_at is None)
     return {"unread": unread, "items": [alert_out(a) for a in alerts], "deliveries": [delivery_out(d) for d in deliveries]}
+
+
+@router.get("/candidates/{candidate_id}/notifications/summary")
+def notifications_summary(c: OwnedCandidate, db: DB) -> dict[str, Any]:
+    return delivery_summary(db, c)
+
+
+@router.post("/candidates/{candidate_id}/notifications/retry-failed")
+def notifications_retry_failed(c: OwnedCandidate, db: DB) -> dict[str, int]:
+    n = retry_failed(db, c.id)
+    db.commit()
+    return {"requeued": n}
 
 
 @router.post("/alerts/{alert_id}/read")

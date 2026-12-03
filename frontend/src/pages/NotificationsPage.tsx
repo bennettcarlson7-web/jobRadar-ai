@@ -24,6 +24,10 @@ export function NotificationsPage() {
   });
   const read = useMutation({ mutationFn: (id: number) => api.post(`/alerts/${id}/read`), onSuccess: () => qc.invalidateQueries({ queryKey: ["alerts"] }) });
   const readAll = useMutation({ mutationFn: () => api.post(`/candidates/${candidateId}/alerts/read-all`), onSuccess: () => qc.invalidateQueries({ queryKey: ["alerts"] }) });
+  const retry = useMutation({
+    mutationFn: () => api.post<{ requeued: number }>(`/candidates/${candidateId}/notifications/retry-failed`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["alerts"] }),
+  });
   const test = useMutation({
     mutationFn: (channel: string) => api.post<{ ok: boolean; error?: string }>(`/candidates/${candidateId}/notifications/test`, { channel }),
   });
@@ -102,7 +106,13 @@ export function NotificationsPage() {
             <span className={test.data.ok ? "text-emerald-600" : "text-rose-600"}>{test.data.ok ? "Test sent." : test.data.error}</span>
           )}
         </div>
-        <InlineError error={test.error ?? read.error ?? readAll.error} />
+        {q.data?.deliveries.some((d) => d.status === "failed") && (
+          <div className="mb-3 flex items-center gap-2 text-sm">
+            <Button size="sm" onClick={() => retry.mutate()} busy={retry.isPending}>Retry failed deliveries</Button>
+            {retry.data && <span className="text-slate-500">{retry.data.requeued} queued; they go out on the next check.</span>}
+          </div>
+        )}
+        <InlineError error={test.error ?? read.error ?? readAll.error ?? retry.error} />
         {q.data?.deliveries.length ? (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
