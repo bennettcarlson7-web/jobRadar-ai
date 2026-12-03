@@ -19,6 +19,7 @@ from app.core.config import get_settings
 from app.core.security import hash_password, new_token, token_hash, verify_password
 from app.core.timeutil import utcnow
 from app.db import session_scope
+from app.matching.embeddings import get_embedder
 from app.matching.pipeline import awaiting_analysis
 from app.models import AuthSession, CollectionRun, FeedEvent, JobPosting, JobSource, User
 from app.services.settings import DEFAULTS, all_settings, set_setting
@@ -132,6 +133,8 @@ def health(db: DB, user: CurrentUser) -> dict[str, Any]:
                                                   .where(JobPosting.analysis_status == "failed")) or 0},
         "ai": {"provider": provider.name if provider else "none", "model": provider.model if provider else None,
                "configured": provider is not None, "embedding_provider": s.embedding_provider,
+               "bulk_model": (get_provider("job_extraction") or provider).model if provider else None,
+               "embedding_model": get_embedder().model, "embedding_fallback": s.embedding_fallback,
                "budget": budget_status(db),
                "note": None if provider else "No LLM configured: deterministic extraction, matching and tailoring are used."},
         "channels": {"email": bool(s.smtp_host and s.smtp_from), "telegram": bool(s.telegram_bot_token),

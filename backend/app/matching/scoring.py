@@ -81,7 +81,10 @@ def compute_fit(p: JobPosting, r: JobRequirements, f: CandidateFacts, weights: d
     have = f.skill_set
     notes: list[str] = []
     emb = hashing_embedder()
-    job_vec = job_vec or emb.embed([job_text(p, r)])[0]
+    # Experience entries are embedded locally (hashing), so compare them with a job vector of the same kind;
+    # a semantic job vector has a different size and would silently score 0.
+    if not job_vec or len(job_vec) != emb.dim:
+        job_vec = emb.embed([job_text(p, r)])[0]
 
     # Mandatory skills
     req_score, direct, related, missing = _skill_coverage(required, have)

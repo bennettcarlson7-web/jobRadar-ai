@@ -27,7 +27,8 @@ from app.services.settings import get_setting
 logger = logging.getLogger("jobradar.ai")
 T = TypeVar("T", bound=BaseModel)
 
-# USD per million tokens (input, output). Unknown models are tracked with 0 cost and flagged.
+# USD per million tokens (input, output). Unknown models are charged at the highest known price, so a typo or
+# a new model can never slip past the monthly cap; local models (no cost) are recorded under provider "local".
 PRICING: dict[str, tuple[float, float]] = {
     "claude-opus-5-5": (4.0, 20.0), "claude-sonnet-5-5": (2.0, 10.0), "claude-haiku-5-5": (0.10, 0.50),
     "claude-fable-5-2": (8.0, 40.0), "claude-opus-5": (5.0, 25.0), "claude-sonnet-5": (2.0, 10.0),
@@ -130,10 +131,14 @@ class OpenAICompatibleProvider:
                          payload.get("model", self.model))
 
 
-def get_provider() -> Provider | None:
+BULK_PURPOSES = {"job_extraction"}  # runs once per job: use the cheaper model
+
+
+def get_provider(purpose: str | None = None) -> Provider | None:
     s = get_settings()
     if s.llm_provider == "anthropic" and s.anthropic_api_key:
-        return AnthropicProvider(s.anthropic_api_key.get_secret_value(), s.anthropic_model, s.anthropic_effort)
+        model = s.anthropic_bulk_model if purpose in BULK_PURPOSES else s.anthropic_model
+        return AnthropicProvider(s.anthropic_api_key.get_secret_value(), model, s.anthropic_effort)
     if s.llm_provider == "openai" and s.openai_api_key:
         return OpenAICompatibleProvider("openai", s.openai_base_url, s.openai_model,
                                         s.openai_api_key.get_secret_value())
@@ -142,8 +147,11 @@ def get_provider() -> Provider | None:
     return None
 
 
-def cost_usd(model: str, input_tokens: int, output_tokens: int) -> float:
-    pin, pout = PRICING.get(model, (0.0, 0.0))
+def cost_usd(model: str, input_tokens: int, output_tokens: int, provider: str = "") -> float:
+    if provider == "local":
+        return 0.0
+    highest = max(PRICING.values(), key=lambda p: p[1])
+    pin, pout = PRICING.get(model, highest)
     return round(input_tokens / 1e6 * pin + output_tokens / 1e6 * pout, 6)
 
 
@@ -168,7 +176,7 @@ def _record(session: Session, *, provider: str, model: str, purpose: str, prompt
         provider=provider, model=model, purpose=purpose, prompt_version=prompt_version,
         input_tokens=result.input_tokens if result and not cached else 0,
         output_tokens=result.output_tokens if result and not cached else 0,
-        cost_usd=cost_usd(model, result.input_tokens, result.output_tokens) if result and not cached else 0.0,
+        cost_usd=cost_usd(model, result.input_tokens, result.output_tokens, provider) if result and not cached else 0.0,
         cached=cached, success=error is None, error=(error or None) and error[:500],
     ))
 
@@ -176,7 +184,7 @@ def _record(session: Session, *, provider: str, model: str, purpose: str, prompt
 def structured_call(session: Session, *, purpose: str, prompt_version: str, system: str, user: str,
                     schema_model: type[T], max_tokens: int = 4000, provider: Provider | None = None) -> T | None:
     """Run a schema-validated LLM call with caching and budget enforcement. Returns None when unavailable."""
-    provider = provider or get_provider()
+    provider = provider or get_provider(purpose)
     if provider is None:
         return None
     key = sha256_hex(f"{purpose}|{prompt_version}|{provider.name}|{provider.model}|{system}|{user}")

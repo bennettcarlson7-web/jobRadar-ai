@@ -40,15 +40,23 @@ class Settings(BaseSettings):
     # AI providers (all optional; the app works without any key)
     llm_provider: Literal["none", "anthropic", "openai", "local"] = "none"
     anthropic_api_key: SecretStr | None = Field(default=None, validation_alias="ANTHROPIC_API_KEY")
-    anthropic_model: str = "claude-opus-5-5"
+    anthropic_model: str = "claude-sonnet-5-5"  # match commentary, resume summaries, cover letters
+    anthropic_bulk_model: str = "claude-haiku-5-5"  # requirement extraction: runs for every job, so the cheap model
     anthropic_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     openai_api_key: SecretStr | None = Field(default=None, validation_alias="OPENAI_API_KEY")
     openai_model: str = "gpt-5-mini"
     openai_base_url: str = "https://api.openai.com/v1"
     local_llm_base_url: str = "http://127.0.0.1:11434/v1"  # any OpenAI-compatible local server (Ollama, llama.cpp)
     local_llm_model: str = "llama3.1"
-    embedding_provider: Literal["hashing", "openai", "local"] = "hashing"
+    embedding_provider: Literal["hashing", "voyage", "openai", "local"] = "hashing"
     openai_embedding_model: str = "text-embedding-3-small"
+    voyage_api_key: SecretStr | None = Field(default=None, validation_alias="VOYAGE_API_KEY")
+    voyage_embedding_model: str = "voyage-3.5-lite"
+    embedding_dimensions: int = 512
+    local_embedding_model: str = "nomic-embed-text"
+    # When the embedding provider fails: "hashing" (deterministic local vectors) or "skip" (leave semantic
+    # similarity out of that match; skills, experience and seniority still decide the score).
+    embedding_fallback: Literal["hashing", "skip"] = "hashing"
 
     # Notification channels (optional)
     smtp_host: str | None = None

@@ -10,7 +10,7 @@ import hashlib
 import logging
 import math
 import re
-from typing import Protocol
+from typing import Any, Protocol
 
 import httpx
 from sqlalchemy import select
@@ -64,14 +64,17 @@ class HashingEmbedder:
 
 
 class OpenAICompatibleEmbedder:
-    def __init__(self, base_url: str, model: str, api_key: str | None):
+    def __init__(self, base_url: str, model: str, api_key: str | None, extra: dict[str, Any] | None = None,
+                 label: str | None = None):
         self.base_url = base_url.rstrip("/")
-        self.model = model
+        self.model = label or model  # the cache key: different dimensions must not share vectors
+        self.api_model = model
         self.api_key = api_key
+        self.extra = extra or {}
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
-        resp = httpx.post(f"{self.base_url}/embeddings", json={"model": self.model, "input": texts},
+        resp = httpx.post(f"{self.base_url}/embeddings", json={"model": self.api_model, "input": texts, **self.extra},
                           headers=headers, timeout=60)
         resp.raise_for_status()
         data = sorted(resp.json()["data"], key=lambda d: d["index"])
@@ -83,10 +86,19 @@ _default = HashingEmbedder()
 
 def get_embedder() -> Embedder:
     s = get_settings()
+    dim = s.embedding_dimensions
+    if s.embedding_provider == "voyage" and s.voyage_api_key:
+        # Voyage AI (Anthropic's recommended embeddings partner); its API has the OpenAI-style shape.
+        return OpenAICompatibleEmbedder("https://api.voyageai.com/v1", s.voyage_embedding_model,
+                                        s.voyage_api_key.get_secret_value(),
+                                        extra={"output_dimension": dim, "input_type": "document"},
+                                        label=f"voyage:{s.voyage_embedding_model}:{dim}")
     if s.embedding_provider == "openai" and s.openai_api_key:
-        return OpenAICompatibleEmbedder(s.openai_base_url, s.openai_embedding_model, s.openai_api_key.get_secret_value())
+        return OpenAICompatibleEmbedder(s.openai_base_url, s.openai_embedding_model, s.openai_api_key.get_secret_value(),
+                                        extra={"dimensions": dim}, label=f"openai:{s.openai_embedding_model}:{dim}")
     if s.embedding_provider == "local":
-        return OpenAICompatibleEmbedder(s.local_llm_base_url, s.local_llm_model, None)
+        return OpenAICompatibleEmbedder(s.local_llm_base_url, s.local_embedding_model, None,
+                                        label=f"local:{s.local_embedding_model}")
     return _default
 
 
@@ -112,9 +124,12 @@ def embed_cached(session: Session, texts: list[str], embedder: Embedder | None =
         try:
             vectors = embedder.embed([t for _, t in missing])
         except Exception as exc:  # provider outage must not break matching
-            logger.warning("embedding provider failed, using hashing fallback: %s", type(exc).__name__)
             if embedder is _default:
                 raise
+            if get_settings().embedding_fallback == "skip":
+                logger.warning("embedding provider failed, leaving similarity out: %s", type(exc).__name__)
+                return [[] for _ in texts]  # empty vectors: callers treat similarity as unknown
+            logger.warning("embedding provider failed, using hashing fallback: %s", type(exc).__name__)
             return embed_cached(session, texts, _default)
         for (h, _), vec in zip(missing, vectors, strict=True):
             known[h] = vec

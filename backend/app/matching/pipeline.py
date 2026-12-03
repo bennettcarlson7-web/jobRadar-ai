@@ -25,7 +25,7 @@ from app.core.events import emit
 from app.core.logging import redact
 from app.core.timeutil import utcnow
 from app.matching.eligibility import evaluate_eligibility
-from app.matching.embeddings import cosine, embed_cached
+from app.matching.embeddings import cosine, embed_cached, hashing_embedder
 from app.matching.extract import EXTRACTOR_VERSION, extract_rules, refine_with_llm
 from app.matching.facts import CandidateFacts, build_facts
 from app.matching.roletrack import classify_role_track
@@ -180,7 +180,11 @@ def match_one(session: Session, p: JobPosting, c: Candidate, f: CandidateFacts, 
         return m
 
     eligibility, checks = evaluate_eligibility(p, r, f, required)
-    sim = cosine(profile_vec, job_vec)
+    if profile_vec and job_vec and len(profile_vec) != len(job_vec):
+        # One side came from a fallback: compare like with like rather than reporting 0 similarity.
+        emb = hashing_embedder()
+        profile_vec, job_vec = emb.embed([profile_text(f, c), job_text(p, r)])
+    sim: float | None = cosine(profile_vec, job_vec) if profile_vec and job_vec else None
     fit = compute_fit(p, r, f, get_setting(session, "matching.weights"), job_vec=job_vec)
     score, label, detail = compute_priority(
         p, fit.fit_score, eligibility, f, required, get_setting(session, "priority.weights"), thresholds,
@@ -193,7 +197,7 @@ def match_one(session: Session, p: JobPosting, c: Candidate, f: CandidateFacts, 
     m.missing_required, m.missing_preferred = fit.missing_required, fit.missing_preferred
     m.evidence, m.gaps, m.explanation = fit.evidence, fit.gaps + [
         f"Eligibility to verify: {c_['detail']}" for c_ in checks if c_["status"] == "unknown"], fit.explanation
-    m.embedding_similarity = round(sim, 4)
+    m.embedding_similarity = round(sim, 4) if sim is not None else None
     m.priority_score, m.priority_label, m.priority_factors = score, label, detail
     m.recommended_action = recommended_action(label, eligibility, fit.missing_required)
     # Individual contributor vs management: a role on a track the candidate doesn't want is never a priority.
@@ -211,7 +215,8 @@ def match_one(session: Session, p: JobPosting, c: Candidate, f: CandidateFacts, 
     m.computed_at = utcnow()
     if eligibility == "ineligible":
         m.stage = "rules_filtered"
-    elif sim < float(get_setting(session, "matching.retrieval_min_similarity")) and not fit.matching_skills:
+    elif (sim is not None and sim < float(get_setting(session, "matching.retrieval_min_similarity"))
+          and not fit.matching_skills):
         m.stage = "retrieval_filtered"
     elif m.stage != "llm_reviewed" or changed:
         m.stage = "scored"
