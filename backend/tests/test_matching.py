@@ -221,3 +221,29 @@ def test_rematch_runs_in_resumable_rounds(db: Session, user: User) -> None:
         offset, matched = step["next_offset"], matched + step["matched"]
     assert matched == 5
     assert rematch_candidate(db, cand.id)["next_offset"] is None  # no budget: everything in one call
+
+
+def test_rescoring_one_bad_posting_does_not_spoil_the_rest(db: Session, user: User, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from app.matching import pipeline
+
+    src = make_source(db)
+    ingest(db, src, [job(str(i), f"Python Engineer {i}") for i in range(4)], NOW)
+    process_pending(db, allow_llm=False)
+    cand = make_candidate(db, user)
+    db.commit()
+    bad = db.scalar(select(JobPosting).where(JobPosting.external_id == "2"))
+    assert bad is not None
+    real = pipeline.match_one
+
+    def flaky(session, p, c, *a, **kw):  # type: ignore[no-untyped-def]
+        m = real(session, p, c, *a, **kw)
+        if p.id == bad.id:
+            raise RuntimeError("boom")  # after the match was added: it must not be saved
+        return m
+
+    monkeypatch.setattr(pipeline, "match_one", flaky)
+    out = pipeline.rematch_candidate(db, cand.id)
+    db.commit()
+    assert out["matched"] == 3 and out["failed"] == 1
+    saved = {m.posting_id for m in db.scalars(select(JobMatch).where(JobMatch.candidate_id == cand.id))}
+    assert bad.id not in saved and len(saved) == 3

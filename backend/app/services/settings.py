@@ -57,9 +57,36 @@ def _validate(key: str, value: Any) -> Any:
     return value
 
 
+CACHE_KEY = "settings_cache"
+
+
 def get_setting(session: Session, key: str) -> Any:
+    # Inside a matching run (see `cached_settings`) each setting is read once, not once per job.
+    cache: dict[str, Any] | None = session.info.get(CACHE_KEY)
+    if cache is not None and key in cache:
+        return deepcopy(cache[key])
     row = session.get(AppSetting, key)
-    return deepcopy(row.value if row is not None else DEFAULTS[key])
+    value = row.value if row is not None else DEFAULTS[key]
+    if cache is not None:
+        cache[key] = deepcopy(value)
+    return deepcopy(value)
+
+
+class cached_settings:  # noqa: N801 (used as a context manager)
+    """Read each setting at most once while the block runs (settings don't change mid-run)."""
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
+        self.owner = False
+
+    def __enter__(self) -> None:
+        if CACHE_KEY not in self.session.info:
+            self.session.info[CACHE_KEY] = {}
+            self.owner = True
+
+    def __exit__(self, *exc: object) -> None:
+        if self.owner:
+            self.session.info.pop(CACHE_KEY, None)
 
 
 def all_settings(session: Session) -> dict[str, Any]:
@@ -68,6 +95,7 @@ def all_settings(session: Session) -> dict[str, Any]:
 
 def set_setting(session: Session, key: str, value: Any) -> Any:
     clean = _validate(key, value)
+    session.info.pop(CACHE_KEY, None)
     row = session.get(AppSetting, key)
     if row is None:
         session.add(AppSetting(key=key, value=clean))

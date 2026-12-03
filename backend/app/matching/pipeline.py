@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+from collections.abc import Sequence
 from datetime import timedelta
 from typing import Any
 
@@ -44,7 +45,7 @@ from app.models import (
     NotificationDelivery,
     ResumeVersion,
 )
-from app.services.settings import get_setting
+from app.services.settings import cached_settings, get_setting
 
 logger = logging.getLogger("jobradar.matching")
 REVIEW_PROMPT_VERSION = "match-review-1"
@@ -149,8 +150,12 @@ def _education(session: Session, candidate_id: int) -> list[str]:
 
 
 def match_one(session: Session, p: JobPosting, c: Candidate, f: CandidateFacts, profile_vec: list[float],
-              job_vec: list[float], *, allow_llm: bool, now: Any = None) -> JobMatch:
-    existing = session.scalar(select(JobMatch).where(JobMatch.candidate_id == c.id, JobMatch.posting_id == p.id))
+              job_vec: list[float], *, allow_llm: bool, now: Any = None,
+              known_matches: dict[tuple[int, int], JobMatch] | None = None) -> JobMatch:
+    if known_matches is not None:  # loaded for the whole batch by process_pending
+        existing = known_matches.get((p.id, c.id))
+    else:
+        existing = session.scalar(select(JobMatch).where(JobMatch.candidate_id == c.id, JobMatch.posting_id == p.id))
     m = existing or JobMatch(candidate_id=c.id, posting_id=p.id, stage="scored", eligibility="needs_review",
                              scoring_version=SCORING_VERSION, inputs_hash="")
     r = p.requirements
@@ -195,11 +200,13 @@ def match_one(session: Session, p: JobPosting, c: Candidate, f: CandidateFacts, 
         m.stage = "scored"
     if existing is None:
         session.add(m)
-    session.flush()
+    # Not flushed here: new matches are written together at the end of the batch. Code that needs `m.id`
+    # (an alert, an AI review) flushes first.
 
     if (allow_llm and m.stage == "scored" and eligibility != "ineligible"
             and fit.fit_score >= float(get_setting(session, "matching.llm_review_min_fit"))
             and get_setting(session, "ai.llm_review_enabled") and p.discovery_class != "baseline"):
+        session.flush()
         llm_review(session, m, p, c, f)
     return m
 
@@ -228,6 +235,8 @@ def maybe_alert(session: Session, m: JobMatch, p: JobPosting, c: Candidate, now:
     else:
         return None
     key = f"cand:{c.id}:group:{p.group_key}"
+    if m.id is None:
+        session.flush()
     alert = Alert(candidate_id=c.id, posting_id=p.id, match_id=m.id, idempotency_key=key, kind=kind,
                   priority_score=score, payload=alert_payload(m, p, c))
     try:
@@ -270,8 +279,21 @@ def awaiting_analysis() -> tuple[ColumnElement[bool], ...]:
 
 
 def process_pending(session: Session, *, limit: int = 300, allow_llm: bool = True,
-                    candidate_ids: list[int] | None = None, posting_ids: list[int] | None = None) -> dict[str, int]:
-    """Analyze new/changed postings and (re)match them against every candidate."""
+                    candidate_ids: list[int] | None = None, posting_ids: list[int] | None = None,
+                    reanalyze: bool | None = None) -> dict[str, int]:
+    """Analyze new/changed postings and (re)match them against every candidate.
+
+    Explicit `posting_ids` are re-analyzed by default; `reanalyze=False` only re-scores them (a profile changed,
+    the jobs didn't), which is much faster.
+    """
+    with cached_settings(session):
+        return _process_pending(session, limit=limit, allow_llm=allow_llm, candidate_ids=candidate_ids,
+                                posting_ids=posting_ids,
+                                reanalyze=(posting_ids is not None) if reanalyze is None else reanalyze)
+
+
+def _process_pending(session: Session, *, limit: int, allow_llm: bool, candidate_ids: list[int] | None,
+                     posting_ids: list[int] | None, reanalyze: bool) -> dict[str, int]:
     q = select(JobPosting).options(selectinload(JobPosting.company), selectinload(JobPosting.requirements))
     if posting_ids is not None:
         q = q.where(JobPosting.id.in_(posting_ids))
@@ -295,27 +317,60 @@ def process_pending(session: Session, *, limit: int = 300, allow_llm: bool = Tru
     profile_vecs = dict(zip([c.id for c in candidates],
                             embed_cached(session, [profile_text(facts[c.id], c) for c in candidates]) if candidates else [],
                             strict=True))
+    def needs_analysis(p: JobPosting) -> bool:
+        return p.requirements is None or p.analyzed_hash != p.content_hash or reanalyze
+
+    # Load what every posting needs in one query each, instead of one query per posting.
+    current = [p for p in postings if not needs_analysis(p)]
+    job_vecs = dict(zip([p.id for p in current],
+                        embed_cached(session, [job_text(p, p.requirements) for p in current]) if current else [],
+                        strict=True))
+    known: dict[tuple[int, int], JobMatch] = {
+        (m.posting_id, m.candidate_id): m for m in session.scalars(select(JobMatch).where(
+            JobMatch.posting_id.in_([p.id for p in postings]),
+            JobMatch.candidate_id.in_([c.id for c in candidates])))} if candidates else {}
+    def match_all(p: JobPosting, job_vec: list[float]) -> None:
+        for c in candidates:
+            m = match_one(session, p, c, facts[c.id], profile_vecs[c.id], job_vec, allow_llm=allow_llm,
+                          known_matches=known)
+            known[(p.id, c.id)] = m
+            stats["matched"] += 1
+            if maybe_alert(session, m, p, c):
+                stats["alerts"] += 1
+
     for p in postings:
         try:
-            with session.begin_nested():
-                if p.requirements is None or p.analyzed_hash != p.content_hash or posting_ids is not None:
+            if needs_analysis(p):
+                with session.begin_nested():
                     analyze_posting(session, p)
                     stats["analyzed"] += 1
-                else:
-                    p.analysis_status = "done"  # requirements already current (e.g. written by a concurrent run)
-                job_vec = embed_cached(session, [job_text(p, p.requirements)])[0]
-                for c in candidates:
-                    m = match_one(session, p, c, facts[c.id], profile_vecs[c.id], job_vec, allow_llm=allow_llm)
-                    stats["matched"] += 1
-                    if maybe_alert(session, m, p, c):
-                        stats["alerts"] += 1
+                    match_all(p, embed_cached(session, [job_text(p, p.requirements)])[0])
+            else:
+                # Scoring only: no savepoint, so the matches are written in bulk instead of one round-trip each.
+                p.analysis_status = "done"  # requirements already current (e.g. written by a concurrent run)
+                match_all(p, job_vecs[p.id])
         except Exception:
             logger.exception("matching failed for posting %s", p.id)
+            if not needs_analysis(p):
+                _undo_matches(session, known, p, candidates)
             p.analysis_status = "failed"
             stats["failed"] += 1
     if stats["matched"]:
         emit(session, "matches.updated", {"postings": len(postings), "alerts": stats["alerts"]})
     return stats
+
+
+def _undo_matches(session: Session, known: dict[tuple[int, int], JobMatch], p: JobPosting,
+                  candidates: Sequence[Candidate]) -> None:
+    """Drop half-finished scoring of one posting (no savepoint to roll back to): unsaved new matches are
+    discarded, and changes to saved ones are reverted."""
+    for obj in list(session.new):
+        if isinstance(obj, JobMatch) and obj.posting_id == p.id:
+            session.expunge(obj)
+    for c in candidates:
+        m = known.pop((p.id, c.id), None)
+        if m is not None and m in session:
+            session.expire(m)
 
 
 def rematch_candidate(session: Session, candidate_id: int, *, limit: int = 2000, offset: int = 0,
@@ -332,7 +387,8 @@ def rematch_candidate(session: Session, candidate_id: int, *, limit: int = 2000,
     started = time.monotonic()
     i = max(0, offset)
     while i < len(ids):
-        part = process_pending(session, posting_ids=ids[i:i + batch], candidate_ids=[candidate_id], allow_llm=False)
+        part = process_pending(session, posting_ids=ids[i:i + batch], candidate_ids=[candidate_id], allow_llm=False,
+                               reanalyze=False)
         for k in ("analyzed", "matched", "alerts", "failed"):
             out[k] += part[k]
         i += batch
