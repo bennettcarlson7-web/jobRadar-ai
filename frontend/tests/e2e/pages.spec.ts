@@ -95,3 +95,22 @@ test("a CV stored before automatic filling can fill the profile in one click", a
   await expect(page.getByText("Acme")).toBeVisible();
   await expect(page.getByRole("button", { name: "Fill my profile from it" })).toHaveCount(0);
 });
+
+test("reviewing jobs one after another from the feed", async ({ page, request }) => {
+  const seeded = await (await request.post("/api/demo/seed", { data: {} })).json();
+  await page.addInitScript((id) => localStorage.setItem("jobradar.candidateId", String(id)), seeded.candidate_id);
+  await page.goto("/");
+  await expect(page.getByText("Your next actions")).toBeVisible();
+  await page.goto("/jobs?sort=published");
+  const cards = page.getByTestId("job-card");
+  await expect(cards.first()).toBeVisible();
+  const second = await cards.nth(1).locator("a").first().innerText();
+  await cards.first().locator("a").first().click();
+  const bar = page.getByTestId("review-bar");
+  await expect(bar).toContainText("Job 1 of");
+  await page.keyboard.press("j");
+  await expect(page.getByRole("heading", { level: 1, name: second })).toBeVisible();
+  await expect(bar).toContainText("Job 2 of");
+  await bar.getByRole("button", { name: "Not interested" }).click();
+  await expect(bar).toContainText("Job 3 of");
+});

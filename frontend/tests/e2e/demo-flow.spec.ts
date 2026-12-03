@@ -10,7 +10,7 @@ test("demo data flows from collection to dashboard, feed, detail and live update
   // Dashboard: stat tiles render real numbers (collection ran today, so 0 is a real zero, not missing data).
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
-  await expect(page.getByTestId("metric-New jobs today")).toHaveText("0");
+  await expect(page.getByTestId("metric-Newly discovered (24h)")).toHaveText("0");
   await expect(page.getByText("Open jobs by eligibility")).toBeVisible();
   await expect(page.getByText("No new matching jobs in the last 24 hours")).toBeVisible();
 
@@ -40,7 +40,7 @@ test("demo data flows from collection to dashboard, feed, detail and live update
 
   // The dashboard now counts it and shows it among live opportunities.
   await page.getByRole("link", { name: "Dashboard" }).click();
-  await expect(page.getByTestId("metric-New jobs today")).toHaveText("1");
+  await expect(page.getByTestId("metric-Newly discovered (24h)")).toHaveText("1");
   await expect(page.getByTestId("job-card").filter({ hasText: title })).toBeVisible();
   await page.screenshot({ path: join(shots, "dashboard.png"), fullPage: true });
 

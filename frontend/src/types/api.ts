@@ -472,6 +472,38 @@ export interface Dashboard {
   applications_today: Metric;
   eligibility: { eligible: number; needs_review: number; ineligible: number };
   priority: Record<string, number>;
+  jobs_published_24h?: Metric;
+  next_actions?: NextAction[];
+  source_problems?: SourceProblem[];
+  notifications?: NotificationSummary;
+}
+
+export interface NextAction {
+  posting_id: number;
+  title: string;
+  company: string;
+  priority_label: PriorityLabel;
+  fit_score: number | null;
+  eligibility: Eligibility;
+  confidence_label: ConfidenceLabel | null;
+  recommended_action: string | null;
+}
+
+export interface SourceProblem {
+  source_id: number;
+  company: string;
+  kind: string;
+  status: string;
+  failures: number;
+  reason: string | null;
+}
+
+export interface NotificationSummary {
+  channels: { channel: string; on_profile: boolean; server_ready: boolean }[];
+  active: string[];
+  last_7_days: Record<string, number>;
+  last_problem: string | null;
+  unread_alerts: number;
 }
 
 export interface Analytics {

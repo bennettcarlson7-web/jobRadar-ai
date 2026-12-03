@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import Integer, cast, func, select, true
+from sqlalchemy import Integer, cast, exists, func, select, true
 from sqlalchemy.orm import Session
 
 from app.ai.providers import budget_status
@@ -24,6 +24,7 @@ from app.models import (
     JobSource,
     ResumeVersion,
 )
+from app.notifications.service import delivery_summary
 
 FRESH_CLASSES = ("new_confirmed", "new_unconfirmed")
 
@@ -79,7 +80,16 @@ def dashboard(session: Session, candidate: Candidate) -> dict[str, Any]:
     latencies = [(fs - pub).total_seconds() / 60 for fs, pub in lat if pub is not None and fs >= pub]
     apps_today = session.scalar(select(func.count()).select_from(Application).where(
         Application.candidate_id == candidate.id, Application.applied_at >= today)) or 0
+    # Newly *published* (the employer's own timestamp says so) vs newly *discovered* (first seen by us).
+    published_24h = session.scalar(select(func.count()).select_from(JobPosting).where(
+        JobPosting.published_at >= day_ago, JobPosting.published_confidence.in_(("high", "medium")),
+        JobPosting.canonical_id.is_(None), JobPosting.status == "open", demo_filter)) or 0
     return {
+        "jobs_published_24h": metric(published_24h if runs_24h else None, runs_24h,
+                                     None if runs_24h else "No successful collection runs in the last 24 hours"),
+        "next_actions": next_actions(session, candidate),
+        "source_problems": source_problems(session),
+        "notifications": delivery_summary(session, candidate),
         "jobs_discovered_today": metric(new_today if runs_today else None, runs_today,
                                         None if runs_today else "No successful collection runs today"),
         "jobs_discovered_24h": metric(new_24h if runs_24h else None, runs_24h,
@@ -174,3 +184,28 @@ def _series(times: list[datetime], since: datetime, now: datetime, tz: str) -> l
         out.append({"date": day.isoformat(), "count": counts.get(day.isoformat(), 0)})
         day += timedelta(days=1)
     return out
+
+
+def next_actions(session: Session, candidate: Candidate, limit: int = 5) -> list[dict[str, Any]]:
+    """The best open jobs to act on: apply-now and review matches you haven't applied to or dismissed."""
+    rows = session.execute(
+        select(JobMatch, JobPosting).join(JobPosting, JobPosting.id == JobMatch.posting_id)
+        .where(JobMatch.candidate_id == candidate.id, JobPosting.status == "open", JobPosting.canonical_id.is_(None),
+               JobMatch.priority_label.in_(("apply_now", "review")), JobMatch.eligibility != "ineligible",
+               JobMatch.dismissed.is_(False),
+               ~exists().where(Application.candidate_id == candidate.id, Application.posting_id == JobPosting.id))
+        .order_by(JobMatch.priority_score.desc().nulls_last()).limit(limit)).all()
+    return [{"posting_id": p.id, "title": p.title, "company": p.company.name if p.company else "",
+             "priority_label": m.priority_label, "fit_score": m.fit_score, "eligibility": m.eligibility,
+             "confidence_label": m.confidence_label, "recommended_action": m.recommended_action} for m, p in rows]
+
+
+def source_problems(session: Session) -> list[dict[str, Any]]:
+    """Sources that are failing or were switched off, with the reason, worst first."""
+    rows = session.scalars(select(JobSource).where(
+        JobSource.kind.notin_(("manual", "demo")),
+        (JobSource.status.in_(("failing", "degraded"))) | (JobSource.enabled.is_(False) & JobSource.disabled_reason.is_not(None)),
+    ).order_by(JobSource.consecutive_failures.desc()).limit(10))
+    return [{"source_id": s.id, "company": s.company.name if s.company else s.board_token, "kind": s.kind,
+             "status": "disabled" if not s.enabled else s.status, "failures": s.consecutive_failures,
+             "reason": s.disabled_reason or s.last_error} for s in rows]

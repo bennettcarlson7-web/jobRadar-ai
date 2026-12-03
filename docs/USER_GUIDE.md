@@ -85,6 +85,10 @@ Here you can see jobs discovered, applications per day, response, interview and 
 ---
 
 ## Tips
+- **Profile readiness** (top of Profile & CV and the dashboard) shows what's missing. If a CV you uploaded earlier was never added to your profile, click **Fill my profile from it**.
+- The dashboard's **Your next actions** lists the best jobs to apply to. On a job page, **Next job** (or the **J** key; **K** goes back) moves through the list you came from, and **Not interested** hides a job and moves on.
+- Every match shows four separate things: **eligibility** (can you apply), **fit** (how well it matches), **priority** (what to do first) and **confidence** (how much evidence is behind the fit score).
+- Management roles are hidden unless you tick **Management** under **Role type** on your profile, or use **Include management roles** in the feed.
 - Jobs found since your last visit carry a green **New** tag. Click **N new since your last visit** above the list to see only those.
 - Press **/** to jump to the search box. Click a company name to see only that company's jobs.
 - The feed remembers your search, filters and page (they're in the address), so Back from a job returns to the same spot, and you can bookmark a search in your browser.

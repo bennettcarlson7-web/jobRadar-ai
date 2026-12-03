@@ -1,4 +1,6 @@
+import { useEffect } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
+import { reviewNeighbours } from "../features/reviewQueue";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../services/api";
 import type { JobDetail, Material } from "../types/api";
@@ -67,6 +69,27 @@ export function JobDetailPage() {
       nav(`/resumes?material=${mats[0]?.id ?? ""}`);
     },
   });
+  const nb = reviewNeighbours(Number(id));
+  const go = (target: number | null) => target != null && nav(`/jobs/${target}`);
+  const notInterested = useMutation({
+    mutationFn: () => api.post(`/jobs/${id}/dismiss`, { candidate_id: candidateId, value: true }),
+    onSuccess: () => {
+      refresh();
+      if (nb.next != null) go(nb.next);
+      else nav(nb.from ?? "/jobs");
+    },
+  });
+  useEffect(() => {
+    // J / K step through the list you came from (ignored while typing).
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (e.ctrlKey || e.metaKey || e.altKey || (el && ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName))) return;
+      if (e.key === "j" && nb.next != null) nav(`/jobs/${nb.next}`);
+      if (e.key === "k" && nb.prev != null) nav(`/jobs/${nb.prev}`);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [nav, nb.next, nb.prev]);
   const rematch = useMutation({
     mutationFn: () => api.post(`/jobs/${id}/rematch`, { candidate_id: candidateId, value: true }),
     onSuccess: refresh,
@@ -95,6 +118,19 @@ export function JobDetailPage() {
       >
         ← Back
       </Link>
+      {(nb.total > 1 || candidateId != null) && (
+        <div className="float-right flex flex-wrap items-center gap-2 text-sm" data-testid="review-bar">
+          {nb.total > 1 && <span className="text-xs text-slate-500">Job {nb.position} of {nb.total}</span>}
+          {nb.prev != null && <Button size="sm" variant="ghost" onClick={() => go(nb.prev)} title="Previous (K)">‹ Previous</Button>}
+          {candidateId != null && (
+            <Button size="sm" onClick={() => notInterested.mutate()} busy={notInterested.isPending}
+                    title="Hide this job and move on">
+              Not interested
+            </Button>
+          )}
+          {nb.next != null && <Button size="sm" variant="primary" onClick={() => go(nb.next)} title="Next (J)">Next job ›</Button>}
+        </div>
+      )}
 
       <Card>
         <div className="flex flex-wrap items-start justify-between gap-4">
@@ -161,7 +197,7 @@ export function JobDetailPage() {
             </>
           )}
         </div>
-        <InlineError error={track.error ?? tailor.error ?? flag.error ?? rematch.error} />
+        <InlineError error={track.error ?? tailor.error ?? flag.error ?? rematch.error ?? notInterested.error} />
       </Card>
 
       <div className="grid gap-4 lg:grid-cols-3">

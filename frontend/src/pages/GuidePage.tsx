@@ -152,6 +152,19 @@ export function GuidePage() {
       <Card title="Tips">
         <ul className="list-disc space-y-1 pl-5">
           <li>
+            The dashboard's <B>Your next actions</B> lists the best jobs to apply to. On a job page, <B>Next job</B> (or
+            the <B>J</B> key) moves through the list you came from, and <B>Not interested</B> hides a job and moves on.
+          </li>
+          <li>
+            Every match shows four separate things: <B>eligibility</B> (can you apply), <B>fit</B> (how well it matches),
+            <B> priority</B> (what to do first) and <B>confidence</B> (how much evidence is behind the fit score; low means
+            the posting or your profile has little to compare).
+          </li>
+          <li>
+            Management roles are hidden unless you tick <B>Management</B> under Role type on your profile, or use
+            <B> Include management roles</B> in the feed.
+          </li>
+          <li>
             Jobs found since your last visit carry a green <B>New</B> tag. Click{" "}
             <B>N new since your last visit</B> above the list to see only those.
           </li>

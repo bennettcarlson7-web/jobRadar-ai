@@ -18,6 +18,7 @@ import { Button, Card, Empty, ErrorState, Field, InlineError, Input, Loading, No
 import { JobCard } from "../components/JobCard";
 import { Link, useNavigationType, useSearchParams } from "react-router";
 import { isNewSince, lastVisit } from "../services/lastVisit";
+import { setReviewQueue } from "../features/reviewQueue";
 import { ImportJobDialog } from "../features/ImportJob";
 
 const FRESHNESS = [1, 3, 6, 12, 24];
@@ -107,6 +108,10 @@ export function FeedPage() {
     placeholderData: keepPreviousData,
   });
   const health = useQuery({ queryKey: ["health"], queryFn: () => api.get<Health>("/system/health") });
+  // Remember this page's order so a job page can offer "Next job" through the same list.
+  useEffect(() => {
+    if (feed.data) setReviewQueue(feed.data.items.map((j) => j.id), `/jobs${params.toString() ? `?${params}` : ""}`);
+  }, [feed.data, params]);
   const remoteUsOnly = health.data?.mode.job_scope === "remote_us";
 
   // Coming Back to the feed returns to the same spot in the list.
