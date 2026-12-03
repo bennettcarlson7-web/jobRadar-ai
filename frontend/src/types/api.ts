@@ -569,9 +569,17 @@ export interface AutofillResult {
   created_resume_version: string | null;
   still_needed: string[];
   warnings: string[];
+  applied: boolean;
 }
 
 export interface ResumeUploadResult extends ResumeDocument {
   autofill: AutofillResult | null;
   candidate: Candidate;
+}
+
+export interface Readiness {
+  score: number;
+  ready: boolean;
+  checks: { key: string; done: boolean; label: string; detail: string }[];
+  pending_document: { id: number; filename: string; skills: number; experiences: number } | null;
 }

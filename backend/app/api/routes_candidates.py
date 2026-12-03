@@ -305,6 +305,8 @@ async def create_from_resume(db: DB, user: CurrentUser, file: Annotated[UploadFi
                              timezone: Annotated[str, Form(max_length=60)] = "UTC") -> dict[str, Any]:
     """Upload a CV and get a completed profile: the quickest way to start."""
     parsed = await _read_resume(file)
+    if not any(parsed[4].get(k) for k in ("skills", "experiences", "full_name", "headline", "summary")):
+        raise HTTPException(422, autofill.validate_extraction(parsed[4])[0])
     from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
     try:
@@ -337,6 +339,24 @@ def _doc(db: DB, c: Candidate, doc_id: int) -> ResumeDocument:
     return d
 
 
+@router.post("/candidates/{candidate_id}/documents/{doc_id}/fill")
+def fill_from_document(doc_id: int, c: OwnedCandidate, db: DB) -> dict[str, Any]:
+    """Fill the profile from a CV that is already stored (e.g. uploaded before automatic filling existed).
+    Same rules as an upload: typed values are kept, nothing is duplicated."""
+    d = _doc(db, c, doc_id)
+    if d.review_status == "applied":
+        raise HTTPException(409, "This CV was already added to the profile")
+    result = autofill.fill_profile(db, c, d)
+    db.commit()
+    db.refresh(c)
+    return {**document_out(d), "autofill": result, "candidate": candidate_out(c)}
+
+
+@router.get("/candidates/{candidate_id}/readiness")
+def get_readiness(c: OwnedCandidate, db: DB) -> dict[str, Any]:
+    return autofill.readiness(db, c)
+
+
 @router.get("/candidates/{candidate_id}/documents/{doc_id}/original")
 def download_original(doc_id: int, c: OwnedCandidate, db: DB) -> Response:
     d = _doc(db, c, doc_id)
@@ -357,6 +377,8 @@ class ApplyDraftIn(BaseModel):
 @router.post("/candidates/{candidate_id}/documents/{doc_id}/apply")
 def apply_draft(doc_id: int, body: ApplyDraftIn, c: OwnedCandidate, db: DB) -> dict[str, Any]:
     d = _doc(db, c, doc_id)
+    if d.review_status == "applied":
+        raise HTTPException(409, "This CV was already added to the profile")
     draft = d.extraction or {}
     for f in body.profile_fields:
         if draft.get(f) not in (None, "", {}, []):
@@ -374,9 +396,13 @@ def apply_draft(doc_id: int, body: ApplyDraftIn, c: OwnedCandidate, db: DB) -> d
             existing.add(name.lower())
             added_skills += 1
     new_exp_ids = []
+    have_roles = {(x.company.lower(), x.title.lower()) for x in c.experiences}
     for i in body.experiences:
         if 0 <= i < len(draft.get("experiences", [])):
             e = draft["experiences"][i]
+            if ((e["company"] or "Unknown").lower(), (e["title"] or "Unknown").lower()) in have_roles:
+                continue
+            have_roles.add(((e["company"] or "Unknown").lower(), (e["title"] or "Unknown").lower()))
             exp = CandidateExperience(candidate_id=c.id, company=e["company"] or "Unknown", title=e["title"] or "Unknown",
                                       start_date=e.get("start_date"), end_date=e.get("end_date"),
                                       is_current=bool(e.get("is_current")), bullets=e.get("bullets", []),

@@ -1,7 +1,7 @@
 """Resume import: text extraction (PDF, DOCX, TXT, JSON) and rule-based structuring into a *draft*.
 
-Nothing extracted here is used for matching until the candidate reviews and approves it. Work
-authorization, citizenship and qualifications are never inferred from a resume.
+The draft is applied to the profile when the candidate uploads the CV to fill it (see `autofill.py`) or
+reviews it item by item. Work authorization, citizenship and qualifications are never inferred from a resume.
 """
 from __future__ import annotations
 

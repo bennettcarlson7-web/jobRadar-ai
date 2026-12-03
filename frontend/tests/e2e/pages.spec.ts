@@ -77,3 +77,20 @@ test("uploading a CV fills in the profile", async ({ page, request }) => {
   await expect(page.getByText("riley.txt")).toBeVisible();
   await page.screenshot({ path: join(shots, "cv-filled.png"), fullPage: true });
 });
+
+test("a CV stored before automatic filling can fill the profile in one click", async ({ page, request }) => {
+  const cand = await (await request.post("/api/candidates", { data: { label: "Legacy" } })).json();
+  const cv = "Sam Legacy\nBackend Engineer\n\nExperience\nBackend Engineer, Acme   2019 - Present\n- Built Go services with gRPC and PostgreSQL\n\nSkills\nGo, gRPC, PostgreSQL, Docker, Kubernetes\n";
+  const up = await request.post(`/api/candidates/${cand.id}/documents?fill_profile=false`, {
+    multipart: { file: { name: "legacy.txt", mimeType: "text/plain", buffer: Buffer.from(cv) } },
+  });
+  expect(up.ok()).toBeTruthy();
+  await page.goto("/");
+  await page.evaluate((id) => localStorage.setItem("jobradar.candidateId", String(id)), cand.id);
+  await page.goto("/candidates");
+  await expect(page.getByText("Profile readiness")).toBeVisible();
+  await page.getByRole("button", { name: "Fill my profile from it" }).click();
+  await expect(page.getByText("Profile filled from your CV:")).toBeVisible();
+  await expect(page.getByText("Acme")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Fill my profile from it" })).toHaveCount(0);
+});

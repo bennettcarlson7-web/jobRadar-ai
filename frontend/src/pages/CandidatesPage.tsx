@@ -5,6 +5,7 @@ import type { Candidate, Experience, WorkAuth } from "../types/api";
 import { useCandidate } from "../hooks/useCandidate";
 import { Badge, Button, Card, Details, ErrorState, Field, InlineError, Input, Loading, PageHeader, Select, Textarea } from "../components/ui";
 import { CvCard, CvUpload } from "../features/CvUpload";
+import { ReadinessCard } from "../features/Readiness";
 import { useRematch } from "../hooks/useRematch";
 
 const list = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
@@ -81,6 +82,7 @@ function CandidateEditor({ id }: { id: number }) {
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ["candidate", id] });
     qc.invalidateQueries({ queryKey: ["candidates"] });
+    qc.invalidateQueries({ queryKey: ["readiness", id] });
   };
   const rematch = useRematch();
   if (q.isLoading) return <Loading />;
@@ -99,6 +101,7 @@ function CandidateEditor({ id }: { id: number }) {
         {rematch.data && !rematch.isPending && <span className="text-xs text-slate-500">{rematch.data.matched} jobs re-scored</span>}
       </div>
       <InlineError error={rematch.error} />
+      <ReadinessCard candidateId={c.id} />
       <CvCard candidateId={c.id} />
       <ProfileForm c={c} onSaved={invalidate} />
       <SkillsCard c={c} onChange={invalidate} />

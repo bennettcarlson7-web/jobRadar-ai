@@ -45,7 +45,7 @@ export function CvUpload({ big = false }: { big?: boolean }) {
       setResult(r.autofill);
       if (candidateId !== r.candidate.id) setCandidateId(r.candidate.id);
       qc.setQueryData(["candidate", r.candidate.id], r.candidate);
-      for (const key of ["candidates", "candidate", "documents", "versions"]) qc.invalidateQueries({ queryKey: [key] });
+      for (const key of ["candidates", "candidate", "documents", "versions", "readiness"]) qc.invalidateQueries({ queryKey: [key] });
       rematch.mutate(r.candidate.id);
     },
   });
@@ -101,7 +101,7 @@ export function CvUpload({ big = false }: { big?: boolean }) {
   );
 }
 
-function CvResult({ result, scoring, progress, scored, error, onClose }: {
+export function CvResult({ result, scoring, progress, scored, error, onClose }: {
   result: AutofillResult;
   scoring: boolean;
   progress: { done: number; total: number } | null;
