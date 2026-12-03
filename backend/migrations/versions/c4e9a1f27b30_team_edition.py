@@ -272,44 +272,39 @@ def upgrade() -> None:
     # ### end Alembic commands ###
 
     # --- Data: one default organization for everything that already exists --------------------------
-    bind = op.get_bind()
-    users = bind.execute(sa.text("SELECT id FROM users ORDER BY id")).fetchall()
-    has_candidates = bind.execute(sa.text("SELECT COUNT(*) FROM candidates")).scalar() or 0
-    if users or has_candidates:
-        bind.execute(sa.text(
-            "INSERT INTO organizations (name, slug, settings, is_active, created_at) "
-            "VALUES ('My team', 'default', '{}', :t, CURRENT_TIMESTAMP)"), {"t": True})
-        org_id = bind.execute(sa.text("SELECT id FROM organizations WHERE slug = 'default'")).scalar()
-        for (uid,) in users:
-            bind.execute(sa.text(
-                "INSERT INTO organization_memberships (organization_id, user_id, role, active, preferences, created_at) "
-                "VALUES (:o, :u, 'manager', :t, '{}', CURRENT_TIMESTAMP)"), {"o": org_id, "u": uid, "t": True})
-        bind.execute(sa.text("UPDATE candidates SET organization_id = :o, authorization_status = 'authorized', "
-                             "consent_at = created_at, consent_note = 'Profile created by the account holder' "
-                             "WHERE organization_id IS NULL"), {"o": org_id})
-        bind.execute(sa.text("UPDATE applications SET organization_id = :o WHERE organization_id IS NULL"),
-                     {"o": org_id})
-        bind.execute(sa.text("UPDATE feed_events SET organization_id = :o WHERE owner_id IS NOT NULL"),
-                     {"o": org_id})
-    bind.execute(sa.text("UPDATE applications SET company_id = (SELECT p.company_id FROM job_postings p "
-                         "WHERE p.id = applications.posting_id) WHERE posting_id IS NOT NULL"))
-    bind.execute(sa.text("UPDATE applications SET origin = 'external' WHERE posting_id IS NULL"))
+    # Plain SQL (no reads), so `alembic upgrade --sql` produces a reviewable script too.
+    dialect = op.get_context().dialect.name
+    empty = "'{}'::json" if dialect == "postgresql" else "'{}'"
+    default_org = "(SELECT id FROM organizations WHERE slug = 'default')"
+    op.execute(f"INSERT INTO organizations (name, slug, settings, is_active, created_at) "
+               f"SELECT 'My team', 'default', {empty}, TRUE, CURRENT_TIMESTAMP "
+               f"WHERE EXISTS (SELECT 1 FROM users) OR EXISTS (SELECT 1 FROM candidates)")
+    op.execute(f"INSERT INTO organization_memberships (organization_id, user_id, role, active, preferences, created_at) "
+               f"SELECT o.id, u.id, 'manager', TRUE, {empty}, CURRENT_TIMESTAMP "
+               f"FROM users u CROSS JOIN organizations o WHERE o.slug = 'default'")
+    op.execute(f"UPDATE candidates SET organization_id = {default_org}, authorization_status = 'authorized', "
+               f"consent_at = created_at, consent_note = 'Profile created by the account holder' "
+               f"WHERE organization_id IS NULL")
+    op.execute(f"UPDATE applications SET organization_id = {default_org} WHERE organization_id IS NULL")
+    op.execute(f"UPDATE feed_events SET organization_id = {default_org} WHERE owner_id IS NOT NULL")
+    op.execute("UPDATE applications SET company_id = (SELECT p.company_id FROM job_postings p "
+               "WHERE p.id = applications.posting_id) WHERE posting_id IS NOT NULL")
+    op.execute("UPDATE applications SET origin = 'external' WHERE posting_id IS NULL")
     for old, new in STATUS_MAP.items():
-        bind.execute(sa.text("UPDATE applications SET status = :n WHERE status = :o"), {"n": new, "o": old})
-        bind.execute(sa.text("UPDATE application_events SET to_status = :n WHERE to_status = :o"),
-                     {"n": new, "o": old})
-        bind.execute(sa.text("UPDATE application_events SET from_status = :n WHERE from_status = :o"),
-                     {"n": new, "o": old})
+        op.execute(f"UPDATE applications SET status = '{new}' WHERE status = '{old}'")
+        op.execute(f"UPDATE application_events SET to_status = '{new}' WHERE to_status = '{old}'")
+        op.execute(f"UPDATE application_events SET from_status = '{new}' WHERE from_status = '{old}'")
 
 
 def downgrade() -> None:
     """Downgrade schema."""
-    bind = op.get_bind()
     for old, new in STATUS_MAP.items():
-        bind.execute(sa.text("UPDATE applications SET status = :o WHERE status = :n"), {"n": new, "o": old})
+        op.execute(f"UPDATE applications SET status = '{old}' WHERE status = '{new}'")
+        op.execute(f"UPDATE application_events SET to_status = '{old}' WHERE to_status = '{new}'")
+        op.execute(f"UPDATE application_events SET from_status = '{old}' WHERE from_status = '{new}'")
     for new, old in DOWN_ONLY.items():
-        bind.execute(sa.text("UPDATE applications SET status = :o WHERE status = :n"), {"n": new, "o": old})
-    bind.execute(sa.text("DELETE FROM notification_deliveries WHERE candidate_id IS NULL"))
+        op.execute(f"UPDATE applications SET status = '{old}' WHERE status = '{new}'")
+    op.execute("DELETE FROM notification_deliveries WHERE candidate_id IS NULL")
     # ### commands auto generated by Alembic - please adjust! ###
     with op.batch_alter_table('users', schema=None) as batch_op:
         batch_op.drop_column('is_active')
