@@ -17,7 +17,7 @@ from fastapi import APIRouter, Header, HTTPException
 from app.core.config import get_settings
 from app.db import session_scope
 from app.services.scope_cleanup import apply_job_scope
-from app.services.starter import ensure_starter_watchlist
+from app.services.starter import ensure_starter_watchlist, upgrade_starter_watchlist
 from app.workers.jobs import collection_tick, delivery_tick, maintenance_tick, retention_tick
 
 router = APIRouter(tags=["cron"], prefix="/cron")
@@ -40,7 +40,7 @@ def cron_collect(authorization: Auth = None) -> dict[str, Any]:
     """Poll the sources that are due, match new postings, then send the resulting alerts."""
     _authorize(authorization)
     with session_scope() as session:
-        starter_added = ensure_starter_watchlist(session)
+        starter_added = ensure_starter_watchlist(session) + upgrade_starter_watchlist(session)["added"]
         apply_job_scope(session)
     s = get_settings()
     deadline = time.monotonic() + s.tick_budget_seconds

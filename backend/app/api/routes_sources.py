@@ -29,7 +29,7 @@ from app.db import session_scope
 from app.matching.pipeline import awaiting_analysis
 from app.models import CollectionRun, Company, JobPosting, JobSource
 from app.services.scope_cleanup import apply_job_scope
-from app.services.starter import ensure_starter_watchlist
+from app.services.starter import ensure_starter_watchlist, upgrade_starter_watchlist
 from app.workers.jobs import delivery_tick, matching_tick
 
 router = APIRouter(tags=["watchlist"])
@@ -293,12 +293,13 @@ async def run_all_sources(db: DB, user: AdminUser) -> dict[str, Any]:
     ids = list(db.scalars(select(JobSource.id).where(JobSource.enabled.is_(True), JobSource.kind != "manual")
                           .order_by(JobSource.last_attempt_at.is_not(None), JobSource.last_attempt_at)))
     batch = ids[:settings.tick_max_sources]
-    results = await collect_sources(batch, force=True) if batch else []
-    deadline = time.monotonic() + settings.tick_budget_seconds
+    t0 = time.monotonic()
+    results = await collect_sources(batch, force=True, deadline=t0 + settings.collect_budget_seconds) if batch else []
+    deadline = t0 + settings.tick_budget_seconds
     matching = await run_in_threadpool(lambda: matching_tick(deadline=deadline))
     delivery = await run_in_threadpool(delivery_tick)
     return {"sources": len(results), "failed": sum(1 for r in results if r.status == "failed"),
-            "remaining": max(0, len(ids) - len(batch)), "matching": matching, "delivery": delivery}
+            "remaining": max(0, len(ids) - len(results)), "matching": matching, "delivery": delivery}
 
 
 @router.post("/sources/refresh")
@@ -312,7 +313,10 @@ async def refresh_sources(db: DB, user: AdminUser) -> dict[str, Any]:
     cutoff = now - timedelta(minutes=settings.auto_refresh_minutes)
     stale = list(db.scalars(
         select(JobSource.id).where(JobSource.enabled.is_(True), JobSource.kind.notin_(("manual", "demo")),
-                                   or_(JobSource.last_attempt_at.is_(None), JobSource.last_attempt_at < cutoff))
+                                   or_(JobSource.last_attempt_at.is_(None), JobSource.last_attempt_at < cutoff),
+                                   # a failing source waits out its backoff instead of being retried on every visit
+                                   or_(JobSource.consecutive_failures == 0, JobSource.next_poll_at.is_(None),
+                                       JobSource.next_poll_at <= now))
         .order_by(JobSource.last_attempt_at.is_not(None), JobSource.last_attempt_at)))
     db.rollback()  # release the read transaction before the long-running work below
     out: dict[str, Any] = {"starter_added": starter_added, "scope_deleted": scope_deleted, "refreshed": bool(stale),
@@ -349,7 +353,8 @@ def _pending_analysis(db: DB) -> int:
 def _prepare() -> tuple[int, int]:
     """Seed the starter watchlist and apply the job scope to stored postings (each only once)."""
     with session_scope() as s:
-        return ensure_starter_watchlist(s), apply_job_scope(s)
+        added = ensure_starter_watchlist(s) + upgrade_starter_watchlist(s)["added"]
+        return added, apply_job_scope(s)
 
 
 def _iso(dt: datetime | None) -> str | None:

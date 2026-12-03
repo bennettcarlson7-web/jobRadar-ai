@@ -31,7 +31,8 @@ def source_out(s: JobSource) -> dict[str, Any]:
             "enabled": s.enabled, "poll_minutes": s.poll_minutes, "status": s.status if s.enabled else "disabled",
             "baseline_completed_at": iso(s.baseline_completed_at), "last_attempt_at": iso(s.last_attempt_at),
             "last_success_at": iso(s.last_success_at), "last_error": s.last_error,
-            "consecutive_failures": s.consecutive_failures, "next_poll_at": iso(s.next_poll_at)}
+            "consecutive_failures": s.consecutive_failures, "next_poll_at": iso(s.next_poll_at),
+            "disabled_reason": s.disabled_reason}
 
 
 def company_out(c: Company) -> dict[str, Any]:

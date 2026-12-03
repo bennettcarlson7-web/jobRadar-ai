@@ -216,6 +216,7 @@ export interface Source {
   last_error: string | null;
   consecutive_failures: number;
   next_poll_at: ISO | null;
+  disabled_reason?: string | null;
 }
 
 export interface Company {

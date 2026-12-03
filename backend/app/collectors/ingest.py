@@ -75,6 +75,10 @@ def classify_new(job: NormalizedJob, *, is_baseline: bool, previous_scan: dateti
         return "new_unconfirmed", confidence
     if previous_scan is None or published >= previous_scan - FRESH_GRACE:
         return "new_confirmed", confidence
+    if confidence == "medium":
+        # A medium-confidence time is a creation time (Lever's createdAt), not a publication time: a job can be
+        # created as a draft long before it goes live. It just appeared, so it is new, but unconfirmed.
+        return "new_unconfirmed", confidence
     return "discovered_late", confidence
 
 
@@ -228,6 +232,13 @@ def ingest_jobs(session: Session, source: JobSource, jobs: list[NormalizedJob], 
                 posting.duplicate_reason = f"Duplicate: {reason}"
                 stats.duplicates += 1
         else:
+            if job.requisition_id:
+                # The same requisition listed at several locations: separate postings, one alert group.
+                sibling = session.scalar(select(JobPosting.group_key).where(
+                    JobPosting.company_id == company.id, JobPosting.source_id == source.id,
+                    JobPosting.requisition_id == job.requisition_id).limit(1))
+                if sibling:
+                    posting.group_key = sibling
             semantic = _semantic_duplicate(session, company.id, posting.normalized_title, job.description_text, set())
             if semantic is not None:
                 posting.possible_duplicate_of_id = semantic.id

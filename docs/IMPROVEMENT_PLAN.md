@@ -60,7 +60,7 @@ Further defects found in code review (fixed in this branch unless noted):
 4. **Collection**
    - Cursor removed; 21 verified boards added (48 employers).
    - Sources that return 404 three times are disabled with a reason.
-   - Adaptive poll intervals (15–240 min, by how often a board posts).
+   - Adaptive poll intervals: boards that post often are checked every 15–30 minutes. A source's own interval (60 minutes for starter employers) stays the longest wait, so adaptive polling only ever makes detection faster.
    - Refresh respects backoff; "check all now" has a deadline; Lever partial-listing fix; Lever timestamp fix; multi-location alert grouping; digest fix.
    - A GitHub Actions schedule calls the collect endpoint every 15 minutes.
 5. **Notifications**
@@ -109,7 +109,7 @@ Further defects found in code review (fixed in this branch unless noted):
 5. With an AI key configured, extraction and commentary use Claude within the cost cap. With no key, or when a provider errors, results fall back deterministically and the app still works.
 6. Semantic and hashing vectors are never compared with each other.
 7. Cursor no longer errors. Dead boards are disabled after three 404s with a visible reason.
-8. With the schedule enabled, every enabled source is polled at least every 4 hours, and active boards every 15–30 minutes. Median detection latency for new confirmed jobs is under 30 minutes, measured after 48 hours.
+8. With the schedule enabled, every enabled source is polled at least every 60 minutes, and active boards every 15–30 minutes. Median detection latency for new confirmed jobs is under 30 minutes, measured after 48 hours.
 9. No duplicate alerts per vacancy group, including multi-location listings. Deliveries retry with bounded backoff and never send twice for one key.
 10. All existing functionality and data are preserved. The backend, frontend unit and browser test suites pass.
 

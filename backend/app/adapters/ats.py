@@ -143,6 +143,7 @@ class LeverAdapter(SourceAdapter):
     label = "Lever"
     docs_url = "https://github.com/lever/postings-api"
     page_size = 100
+    max_postings = 5000
 
     async def fetch(self, source: SourceConfig, http: HttpClient) -> list[NormalizedJob]:
         self.validate_config(source)
@@ -155,8 +156,11 @@ class LeverAdapter(SourceAdapter):
             if not isinstance(data, list):
                 raise FetchError("Unexpected Lever response shape")
             out.extend(normalize_lever(j) for j in data if j.get("id"))
-            if len(data) < self.page_size or skip > 5000:
+            if len(data) < self.page_size:
                 return out
+            if skip >= self.max_postings:
+                # A partial list would close every posting beyond it: fail the run instead.
+                raise FetchError(f"Lever board lists more than {self.max_postings} postings; not collected")
             skip += self.page_size
 
 

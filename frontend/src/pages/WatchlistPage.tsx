@@ -316,7 +316,11 @@ function SourceRow({ s }: { s: Source }) {
         <Button size="sm" variant="ghost" onClick={() => setShowRuns((x) => !x)}>History</Button>
         <Button size="sm" variant="ghost" onClick={() => confirm("Delete this source and its jobs?") && del.mutate()}>Delete</Button>
       </div>
-      {s.last_error && <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">Last error: {s.last_error}</p>}
+      {s.disabled_reason ? (
+        <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">{s.disabled_reason}</p>
+      ) : (
+        s.last_error && <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">Last error: {s.last_error}</p>
+      )}
       {test.data && (
         <div className="mt-2 rounded-md bg-slate-50 p-2 text-xs dark:bg-slate-800">
           {test.data.ok ? (

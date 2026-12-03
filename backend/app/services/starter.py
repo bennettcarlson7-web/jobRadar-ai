@@ -42,11 +42,44 @@ STARTER_COMPANIES: list[tuple[str, str, str, str, str]] = [
     ("Ramp", "https://ramp.com", "Fintech", "ashby", "ramp"),
     ("Linear", "https://linear.app", "Developer tools", "ashby", "linear"),
     ("Supabase", "https://supabase.com", "Developer tools", "ashby", "supabase"),
-    ("Cursor", "https://cursor.com", "AI", "ashby", "cursor"),
     ("Perplexity", "https://www.perplexity.ai", "AI", "ashby", "perplexity"),
     ("Replit", "https://replit.com", "Developer tools", "ashby", "replit"),
     ("Vanta", "https://www.vanta.com", "Security", "ashby", "vanta"),
 ]
+
+# Added 2026-12-03: employers with many remote, US-open engineering roles. Each board was checked on its
+# public API that day (remote-US engineering openings in brackets).
+STARTER_ADDITIONS_V2: list[tuple[str, str, str, str, str]] = [
+    ("Canonical", "https://canonical.com", "Open source", "greenhouse", "canonical"),  # 76
+    ("Databricks", "https://www.databricks.com", "Data software", "greenhouse", "databricks"),  # 43
+    ("1Password", "https://1password.com", "Security", "ashby", "1password"),  # 30
+    ("Cloudflare", "https://www.cloudflare.com", "Infrastructure", "greenhouse", "cloudflare"),  # 29
+    ("Samsara", "https://www.samsara.com", "IoT", "greenhouse", "samsara"),  # 29
+    ("Docker", "https://www.docker.com", "Developer tools", "ashby", "docker"),  # 27
+    ("Render", "https://render.com", "Developer tools", "ashby", "render"),  # 27
+    ("Grafana Labs", "https://grafana.com", "Developer tools", "greenhouse", "grafanalabs"),  # 26
+    ("Toast", "https://pos.toasttab.com", "Fintech", "greenhouse", "toast"),  # 24
+    ("Cohere", "https://cohere.com", "AI", "ashby", "cohere"),  # 22
+    ("Datadog", "https://www.datadoghq.com", "Developer tools", "greenhouse", "datadog"),  # 19
+    ("Mozilla", "https://www.mozilla.org", "Open source", "greenhouse", "mozilla"),  # 16
+    ("Sanity", "https://www.sanity.io", "Developer tools", "ashby", "sanity"),  # 14
+    ("Hex", "https://hex.tech", "Data software", "ashby", "hex"),  # 11
+    ("Wikimedia Foundation", "https://wikimediafoundation.org", "Nonprofit", "greenhouse", "wikimedia"),  # 7
+    ("Railway", "https://railway.com", "Developer tools", "ashby", "railway"),  # 7
+    ("CircleCI", "https://circleci.com", "Developer tools", "greenhouse", "circleci"),  # 6
+    ("Sourcegraph", "https://sourcegraph.com", "Developer tools", "greenhouse", "sourcegraph91"),  # 4
+    ("Honeycomb", "https://www.honeycomb.io", "Developer tools", "greenhouse", "honeycomb"),  # 4
+    ("Outreach", "https://www.outreach.io", "Sales software", "lever", "outreach"),  # 4
+    ("Resend", "https://resend.com", "Developer tools", "ashby", "resend"),  # 4
+]
+STARTER_COMPANIES += STARTER_ADDITIONS_V2
+
+# Boards that no longer exist. Installs seeded with them get the source switched off (never deleted).
+RETIRED: dict[tuple[str, str], str] = {
+    ("ashby", "cursor"): "Cursor no longer publishes a public Ashby job board (HTTP 404 since Nov 2026). "
+                         "Its careers page has no public job feed, so it can't be monitored.",
+}
+UPGRADE_KEY = "starter.v2"
 
 
 def ensure_starter_watchlist(session: Session) -> int:
@@ -64,5 +97,39 @@ def ensure_starter_watchlist(session: Session) -> int:
             session.add(JobSource(company_id=company.id, kind=kind, board_token=board, poll_minutes=POLL_MINUTES))
             added += 1
     session.add(AppSetting(key=SEEDED_KEY, value={"added": added}))
+    session.add(AppSetting(key=UPGRADE_KEY, value={"added": 0, "retired": 0}))  # fresh list is already current
     session.flush()
     return added
+
+
+def upgrade_starter_watchlist(session: Session) -> dict[str, int]:
+    """Once, for installs seeded with the original starter list: add the newer employers and switch off
+    retired boards. Only the newer boards that aren't on the watchlist yet are added (none of them were on
+    the original list, so nothing the person removed comes back), and nothing is deleted."""
+    seeded = session.get(AppSetting, SEEDED_KEY)
+    if not get_settings().starter_watchlist or session.get(AppSetting, UPGRADE_KEY) is not None:
+        return {"added": 0, "retired": 0}
+    if seeded is None or not (seeded.value or {}).get("added"):
+        return {"added": 0, "retired": 0}  # the starter list was never used here: leave the watchlist alone
+    existing = {(k, b) for k, b in session.execute(select(JobSource.kind, JobSource.board_token))}
+    added = retired = 0
+    for name, website, industry, kind, board in STARTER_ADDITIONS_V2:
+        if (kind, board) in existing:
+            continue
+        company = session.scalar(select(Company).where(Company.normalized_name == normalize_company(name)))
+        if company is None:
+            company = Company(name=name, normalized_name=normalize_company(name), website=website,
+                              industry=industry, priority=1)
+            session.add(company)
+            session.flush()
+        session.add(JobSource(company_id=company.id, kind=kind, board_token=board, poll_minutes=POLL_MINUTES))
+        added += 1
+    for src in session.scalars(select(JobSource).where(JobSource.enabled.is_(True))):
+        reason = RETIRED.get((src.kind, src.board_token))
+        if reason:
+            src.enabled, src.status, src.disabled_reason = False, "disabled", reason
+            retired += 1
+    result = {"added": added, "retired": retired}
+    session.add(AppSetting(key=UPGRADE_KEY, value=result))
+    session.flush()
+    return result

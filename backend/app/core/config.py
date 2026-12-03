@@ -78,7 +78,7 @@ class Settings(BaseSettings):
     # Shared secret for the /api/cron/* endpoints (Vercel sends it as "Authorization: Bearer <secret>").
     cron_secret: SecretStr | None = Field(default=None, validation_alias="CRON_SECRET")
     # Upper bounds for one cron invocation, so it finishes inside the platform's function time limit.
-    tick_max_sources: int = 40
+    tick_max_sources: int = 60
     tick_budget_seconds: float = 240.0
     collect_budget_seconds: float = 150.0  # no new source starts after this; leftovers stay due
     starter_watchlist: bool = True  # an empty watchlist is filled with well-known employers once

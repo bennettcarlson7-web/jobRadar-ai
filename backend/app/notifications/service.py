@@ -222,6 +222,8 @@ def build_digests(session: Session) -> int:
             session.flush()
             first_id = first_id or d.id
             created += 1
+        if targets and first_id is None:
+            continue  # this window's digest already went out: keep these alerts for the next one
         for a in alerts:
             a.digest_delivery_id = first_id or 0  # 0 = included in an in-app-only digest
     return created
