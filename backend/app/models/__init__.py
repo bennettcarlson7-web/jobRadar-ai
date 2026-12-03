@@ -14,6 +14,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -34,8 +35,68 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(String(320), unique=True)
     password_hash: Mapped[str | None] = mapped_column(String(200))
-    is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False)  # SUPER_ADMIN: platform-wide administration
+    display_name: Mapped[str | None] = mapped_column(String(120))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
     created_at: Mapped[datetime] = _now_col()
+
+
+# --- Organizations and roles (team edition) -----------------------------------------------------
+
+ROLES = ("manager", "bidder", "reviewer", "candidate")
+
+
+class Organization(Base):
+    __tablename__ = "organizations"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    slug: Mapped[str] = mapped_column(String(80), unique=True)
+    settings: Mapped[dict[str, Any]] = mapped_column(Json, default=dict)  # policies; see app/team/policy.py
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = _now_col()
+
+
+class OrganizationMembership(Base):
+    __tablename__ = "organization_memberships"
+    __table_args__ = (UniqueConstraint("organization_id", "user_id", name="uq_org_memberships_org_user"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    role: Mapped[str] = mapped_column(String(20))  # manager|bidder|reviewer|candidate
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    daily_target: Mapped[int | None] = mapped_column(Integer)  # bidders: verified applications per day
+    preferences: Mapped[dict[str, Any]] = mapped_column(Json, default=dict)  # notification preferences
+    invited_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _now_col()
+    user: Mapped[User] = relationship(foreign_keys=[user_id])
+
+
+class CandidateBidder(Base):
+    """Which bidders may work on which candidate. Bidders see only these candidates."""
+    __tablename__ = "candidate_bidder_assignments"
+    __table_args__ = (UniqueConstraint("candidate_id", "user_id", name="uq_candidate_bidder"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    candidate_id: Mapped[int] = mapped_column(ForeignKey("candidates.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    assigned_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _now_col()
+
+
+class AuditEvent(Base):
+    """Activity history and audit log for sensitive operations. Never stores secrets or document contents."""
+    __tablename__ = "audit_events"
+    __table_args__ = (Index("ix_audit_events_entity", "entity_type", "entity_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"),
+                                                        index=True)
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    category: Mapped[str] = mapped_column(String(20))  # auth|member|candidate|assignment|application|review|...
+    action: Mapped[str] = mapped_column(String(40))
+    entity_type: Mapped[str | None] = mapped_column(String(30))
+    entity_id: Mapped[int | None] = mapped_column(Integer)
+    details: Mapped[dict[str, Any]] = mapped_column(Json, default=dict)
+    at: Mapped[datetime] = _now_col(index=True)
 
 
 class AuthSession(Base):
@@ -271,6 +332,24 @@ class Candidate(Base):
     alert_min_priority: Mapped[float] = mapped_column(Float, default=85.0)
     digest_min_priority: Mapped[float] = mapped_column(Float, default=70.0)
     channels: Mapped[dict[str, Any]] = mapped_column(Json, default=dict)  # {email, telegram_chat_id, slack: bool}
+    # Team edition: ownership, authorization and consent.
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"),
+                                                        index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)  # login
+    internal_ref: Mapped[str | None] = mapped_column(String(40))  # e.g. "CAND-0007"
+    # pending: not yet authorized, never matched or worked on; authorized; revoked: consent withdrawn.
+    authorization_status: Mapped[str] = mapped_column(String(12), default="pending", server_default="pending")
+    consent_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    consent_note: Mapped[str | None] = mapped_column(Text)
+    consent_revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    daily_target: Mapped[int | None] = mapped_column(Integer)
+    education: Mapped[list[str]] = mapped_column(Json, default=list, server_default="[]")
+    certifications: Mapped[list[str]] = mapped_column(Json, default=list, server_default="[]")
+    preferred_companies: Mapped[list[str]] = mapped_column(Json, default=list, server_default="[]")
+    preferred_technologies: Mapped[list[str]] = mapped_column(Json, default=list, server_default="[]")
+    desired_regions: Mapped[list[str]] = mapped_column(Json, default=list, server_default="[]")
+    working_hours: Mapped[dict[str, Any] | None] = mapped_column(Json)  # {start: "09:00", end: "17:00"}
     is_demo: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = _now_col()
     updated_at: Mapped[datetime] = _now_col(onupdate=utcnow)
@@ -393,17 +472,77 @@ class SavedSearch(Base):
 # --- Applications -------------------------------------------------------------------------------
 
 APPLICATION_STATUSES = [
-    "discovered", "shortlisted", "resume_preparation", "ready_to_apply", "applied", "recruiter_screening",
-    "technical_assessment", "interview", "offer", "rejected", "withdrawn", "closed",
+    "discovered", "shortlisted", "assigned", "preparing", "awaiting_review", "ready_to_apply", "applied",
+    "recruiter_response", "screening", "technical_interview", "final_interview", "offer", "rejected", "withdrawn",
+    "closed",
 ]
+
+# One active assignment per candidate-job pair: enforced by a partial unique index.
+ACTIVE_ASSIGNMENT_STATUSES = ("unassigned", "assigned", "claimed", "in_progress", "awaiting_review",
+                              "ready_to_apply")
+ASSIGNMENT_STATUSES = (*ACTIVE_ASSIGNMENT_STATUSES, "completed", "released", "expired")
+_ACTIVE_SQL = "status IN ({})".format(", ".join(f"'{s}'" for s in ACTIVE_ASSIGNMENT_STATUSES))
+
+
+class JobAssignment(Base):
+    """A candidate-job opportunity in the team's work pool, and who is working on it."""
+    __tablename__ = "job_assignments"
+    __table_args__ = (
+        Index("uq_job_assignments_active", "candidate_id", "posting_id", unique=True,
+              sqlite_where=text(_ACTIVE_SQL), postgresql_where=text(_ACTIVE_SQL)),
+        Index("ix_job_assignments_org_status", "organization_id", "status"),
+        Index("ix_job_assignments_bidder_status", "bidder_id", "status"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"))
+    candidate_id: Mapped[int] = mapped_column(ForeignKey("candidates.id", ondelete="CASCADE"), index=True)
+    posting_id: Mapped[int] = mapped_column(ForeignKey("job_postings.id", ondelete="CASCADE"), index=True)
+    match_id: Mapped[int | None] = mapped_column(ForeignKey("job_matches.id", ondelete="SET NULL"))
+    application_id: Mapped[int | None] = mapped_column(ForeignKey("applications.id", ondelete="SET NULL"))
+    bidder_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    status: Mapped[str] = mapped_column(String(20), default="unassigned")
+    mode: Mapped[str] = mapped_column(String(10), default="pool")  # pool|manual|auto|claim
+    priority_score: Mapped[float | None] = mapped_column(Float)
+    fit_score: Mapped[float | None] = mapped_column(Float)
+    assigned_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    assigned_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    claimed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    claim_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    started_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    due_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    released_reason: Mapped[str | None] = mapped_column(String(300))
+    created_at: Mapped[datetime] = _now_col()
+    updated_at: Mapped[datetime] = _now_col()
+    posting: Mapped[JobPosting] = relationship()
 
 
 class Application(Base):
     __tablename__ = "applications"
-    __table_args__ = (UniqueConstraint("candidate_id", "posting_id", name="uq_applications_candidate_posting"),)
+    __table_args__ = (UniqueConstraint("candidate_id", "posting_id", name="uq_applications_candidate_posting"),
+                      Index("ix_applications_org_status", "organization_id", "status"))
     id: Mapped[int] = mapped_column(primary_key=True)
     candidate_id: Mapped[int] = mapped_column(ForeignKey("candidates.id", ondelete="CASCADE"), index=True)
     posting_id: Mapped[int | None] = mapped_column(ForeignKey("job_postings.id", ondelete="SET NULL"))
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"))
+    company_id: Mapped[int | None] = mapped_column(ForeignKey("companies.id", ondelete="SET NULL"))
+    bidder_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    reviewer_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    cover_letter_id: Mapped[int | None] = mapped_column(ForeignKey("application_materials.id", ondelete="SET NULL"))
+    origin: Mapped[str] = mapped_column(String(12), default="jobradar", server_default="jobradar")  # |external
+    match_snapshot: Mapped[dict[str, Any] | None] = mapped_column(Json)
+    discovered_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    assigned_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    recruiter_response_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    first_interview_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    outcome: Mapped[str | None] = mapped_column(String(30))
+    # Explicit confirmation that the application was really submitted: {method, reference, note, by, at}.
+    submission: Mapped[dict[str, Any] | None] = mapped_column(Json)
+    quality_score: Mapped[float | None] = mapped_column(Float)
+    quality: Mapped[dict[str, Any] | None] = mapped_column(Json)  # explainable breakdown
+    review_status: Mapped[str | None] = mapped_column(String(20))  # required|approved|changes_requested
+    rework_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    duplicate_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     company_name: Mapped[str] = mapped_column(String(200))
     job_title: Mapped[str] = mapped_column(String(300))
     status: Mapped[str] = mapped_column(String(30), default="discovered", index=True)
@@ -433,6 +572,25 @@ class ApplicationEvent(Base):
     to_status: Mapped[str] = mapped_column(String(30))
     at: Mapped[datetime] = _now_col()
     note: Mapped[str | None] = mapped_column(String(500))
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    details: Mapped[dict[str, Any] | None] = mapped_column(Json)
+
+
+class ApplicationReview(Base):
+    """A quality review: approval, a request for corrections, or a manager override, with its reasons."""
+    __tablename__ = "application_reviews"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"))
+    application_id: Mapped[int] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), index=True)
+    reviewer_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    kind: Mapped[str] = mapped_column(String(20))  # pre_submission|post_submission|sample|override
+    decision: Mapped[str] = mapped_column(String(20))  # approved|changes_requested|override
+    scores: Mapped[dict[str, Any]] = mapped_column(Json, default=dict)  # per quality dimension, 0-100
+    score: Mapped[float | None] = mapped_column(Float)
+    reasons: Mapped[list[str]] = mapped_column(Json, default=list)  # why the review was required
+    comments: Mapped[str | None] = mapped_column(Text)
+    evidence: Mapped[list[dict[str, Any]]] = mapped_column(Json, default=list)
+    created_at: Mapped[datetime] = _now_col()
 
 
 class Interview(Base):
@@ -459,6 +617,13 @@ class ApplicationMaterial(Base):
     model: Mapped[str | None] = mapped_column(String(100))
     status: Mapped[str] = mapped_column(String(12), default="draft")  # draft|approved|rejected
     approved_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    approved_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    application_id: Mapped[int | None] = mapped_column(
+        ForeignKey("applications.id", ondelete="SET NULL", use_alter=True, name="fk_application_materials_application"),
+        index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("application_materials.id", ondelete="SET NULL"))
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = _now_col()
 
 
@@ -483,7 +648,10 @@ class NotificationDelivery(Base):
     __tablename__ = "notification_deliveries"
     __table_args__ = (UniqueConstraint("delivery_key", name="uq_notification_deliveries_key"),)
     id: Mapped[int] = mapped_column(primary_key=True)
-    candidate_id: Mapped[int] = mapped_column(ForeignKey("candidates.id", ondelete="CASCADE"), index=True)
+    # A delivery goes either to a candidate's channels (job alerts) or to a team member (role notifications).
+    candidate_id: Mapped[int | None] = mapped_column(ForeignKey("candidates.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    notification_id: Mapped[int | None] = mapped_column(ForeignKey("notifications.id", ondelete="CASCADE"))
     alert_id: Mapped[int | None] = mapped_column(ForeignKey("alerts.id", ondelete="CASCADE"), index=True)
     delivery_key: Mapped[str] = mapped_column(String(200))  # alert:<id>:<channel> or digest:<cand>:<window>:<channel>
     channel: Mapped[str] = mapped_column(String(20))  # email|telegram|slack
@@ -495,6 +663,25 @@ class NotificationDelivery(Base):
     body: Mapped[str] = mapped_column(Text, default="")
     sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     created_at: Mapped[datetime] = _now_col()
+
+
+class Notification(Base):
+    """In-app notification for a team member. `dedupe_key` makes creation idempotent; external deliveries are
+    queued in notification_deliveries in the same transaction (transactional outbox)."""
+    __tablename__ = "notifications"
+    __table_args__ = (Index("ix_notifications_user_unread", "user_id", "read_at"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(40))
+    title: Mapped[str] = mapped_column(String(300))
+    body: Mapped[str] = mapped_column(Text, default="")
+    link: Mapped[str | None] = mapped_column(String(300))
+    entity_type: Mapped[str | None] = mapped_column(String(30))
+    entity_id: Mapped[int | None] = mapped_column(Integer)
+    dedupe_key: Mapped[str] = mapped_column(String(200), unique=True)
+    created_at: Mapped[datetime] = _now_col(index=True)
+    read_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
 
 
 # --- AI usage -----------------------------------------------------------------------------------
@@ -541,4 +728,25 @@ class FeedEvent(Base):
     at: Mapped[datetime] = _now_col(index=True)
     type: Mapped[str] = mapped_column(String(40))
     owner_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    organization_id: Mapped[int | None] = mapped_column(Integer, index=True)  # None = visible to everyone
     payload: Mapped[dict[str, Any]] = mapped_column(Json, default=dict)
+
+
+# --- Match invalidation ------------------------------------------------------------------------
+# Approved profile facts live in candidate_skills / candidate_experiences. Any change there marks the candidate
+# as updated, and the maintenance job re-scores candidates whose facts changed after their last match.
+
+from sqlalchemy import event as _event  # noqa: E402
+from sqlalchemy.orm import Session as _Session  # noqa: E402
+
+
+@_event.listens_for(_Session, "before_flush")
+def _touch_candidates_on_fact_change(session: _Session, _ctx: Any, _instances: Any) -> None:
+    changed: set[int] = set()
+    for obj in (*session.new, *session.dirty, *session.deleted):
+        if isinstance(obj, (CandidateSkill, CandidateExperience)) and obj.candidate_id:
+            changed.add(obj.candidate_id)
+    for cid in changed:
+        c = session.get(Candidate, cid)
+        if c is not None and c not in session.deleted:
+            c.updated_at = utcnow()

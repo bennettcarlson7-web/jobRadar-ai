@@ -112,6 +112,7 @@ def make_candidate(db: Session, owner: User, **kw) -> Candidate:  # type: ignore
         desired_roles=["Python Engineer"], alert_min_priority=60, digest_min_priority=40,
     )
     defaults.update(kw)
+    defaults.setdefault("authorization_status", "authorized")
     c = Candidate(owner_id=owner.id, **defaults)
     db.add(c)
     db.flush()

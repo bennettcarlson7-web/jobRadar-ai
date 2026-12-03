@@ -36,7 +36,8 @@ class LoginIn(BaseModel):
 
 @router.get("/auth/me")
 def me(user: CurrentUser) -> dict[str, Any]:
-    return {"id": user.id, "email": user.email, "is_admin": user.is_admin, "auth_mode": get_settings().auth_mode}
+    return {"id": user.id, "email": user.email, "is_admin": user.is_admin, "auth_mode": get_settings().auth_mode,
+            "display_name": user.display_name}
 
 
 @router.post("/auth/register", status_code=201)
@@ -54,19 +55,52 @@ def register(body: LoginIn, db: DB) -> dict[str, Any]:
 
 @router.post("/auth/users", status_code=201)
 def create_user(body: LoginIn, db: DB, admin: AdminUser) -> dict[str, Any]:
+    """Legacy account creation: the new person joins the administrator's team as a bidder with no candidates.
+    Use Team members (POST /api/team/members) to choose the role."""
+    from app.models import OrganizationMembership
+    from app.team.access import resolve_actor
+
     if db.scalar(select(User).where(User.email == body.email.strip().lower())):
         raise HTTPException(409, "User exists")
     user = User(email=body.email.strip().lower(), password_hash=hash_password(body.password))
     db.add(user)
+    db.flush()
+    org_id = resolve_actor(db, admin).org_id
+    if org_id is not None:
+        db.add(OrganizationMembership(organization_id=org_id, user_id=user.id, role="bidder",
+                                      invited_by_id=admin.id))
     db.commit()
     return {"id": user.id, "email": user.email}
 
 
+LOGIN_WINDOW = timedelta(minutes=15)
+LOGIN_MAX_FAILURES = 8
+
+
+def _record_login(db: DB, email: str, ok: bool, user_id: int | None) -> None:
+    from app.models import AuditEvent
+
+    db.add(AuditEvent(category="auth", action="login_ok" if ok else "login_failed", entity_type="user",
+                      entity_id=user_id, details={"email_hash": token_hash(email)[:16]}, at=utcnow()))
+
+
 @router.post("/auth/login")
 def login(body: LoginIn, db: DB, response: Response) -> dict[str, Any]:
-    user = db.scalar(select(User).where(User.email == body.email.strip().lower()))
-    if user is None or not user.password_hash or not verify_password(body.password, user.password_hash):
+    from app.models import AuditEvent
+
+    email = body.email.strip().lower()
+    recent_failures = db.scalar(select(func.count()).select_from(AuditEvent).where(
+        AuditEvent.category == "auth", AuditEvent.action == "login_failed", AuditEvent.at >= utcnow() - LOGIN_WINDOW,
+        AuditEvent.details["email_hash"].as_string() == token_hash(email)[:16])) or 0
+    if recent_failures >= LOGIN_MAX_FAILURES:
+        raise HTTPException(429, "Too many failed sign-in attempts. Wait 15 minutes and try again.")
+    user = db.scalar(select(User).where(User.email == email))
+    if (user is None or not user.password_hash or user.is_active is False
+            or not verify_password(body.password, user.password_hash)):
+        _record_login(db, email, False, user.id if user else None)
+        db.commit()
         raise HTTPException(401, "Invalid email or password")
+    _record_login(db, email, True, user.id)
     token = new_token()
     s = get_settings()
     db.add(AuthSession(user_id=user.id, token_hash=token_hash(token), expires_at=utcnow() + timedelta(days=s.session_days)))
@@ -74,6 +108,26 @@ def login(body: LoginIn, db: DB, response: Response) -> dict[str, Any]:
     response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="strict", secure=s.cookie_secure,
                         max_age=s.session_days * 86400, path="/")
     return {"id": user.id, "email": user.email}
+
+
+class PasswordChangeIn(BaseModel):
+    current_password: str = Field(min_length=1, max_length=200)
+    new_password: str = Field(min_length=12, max_length=200)
+
+
+@router.post("/auth/password")
+def change_password(body: PasswordChangeIn, db: DB, user: CurrentUser,
+                    jr_session: Annotated[str | None, Cookie()] = None) -> dict[str, bool]:
+    """Change your own password. Other sessions are signed out."""
+    if not user.password_hash or not verify_password(body.current_password, user.password_hash):
+        raise HTTPException(403, "Current password is incorrect")
+    user.password_hash = hash_password(body.new_password)
+    keep = token_hash(jr_session) if jr_session else ""
+    for sess in db.scalars(select(AuthSession).where(AuthSession.user_id == user.id)):
+        if sess.token_hash != keep:
+            db.delete(sess)
+    db.commit()
+    return {"ok": True}
 
 
 @router.post("/auth/logout")
@@ -150,11 +204,31 @@ def _latest_event_id() -> int:
 
 
 def _events_after(after: int, uid: int) -> list[dict[str, Any]]:
-    """Events visible to `uid` after the cursor. A trailing `_cursor` entry advances past invisible rows."""
+    """Events visible to `uid` after the cursor. A trailing `_cursor` entry advances past invisible rows.
+
+    Organization events are visible to that organization's members; events about a candidate only to users
+    who may see that candidate (a bidder sees only assigned candidates)."""
+    from app.models import Candidate
+    from app.team.access import resolve_actor, visible_candidates
+
     with session_scope() as s:
         rows = s.scalars(select(FeedEvent).where(FeedEvent.id > after).order_by(FeedEvent.id).limit(100)).all()
+        if not rows:
+            return []
+        user = s.get(User, uid)
+        actor = resolve_actor(s, user) if user else None
+        visible: set[int] = set(s.scalars(select(Candidate.id).where(visible_candidates(actor)))) if actor else set()
+
+        def ok(e: FeedEvent) -> bool:
+            if e.organization_id is None:
+                return e.owner_id in (None, uid)
+            if actor is None or e.organization_id != actor.org_id:
+                return False
+            cid = (e.payload or {}).get("candidate_id")
+            return cid is None or cid in visible
+
         return [{"id": e.id, "type": e.type, "payload": e.payload, "at": e.at.isoformat()}
-                for e in rows if e.owner_id in (None, uid)] + ([{"id": rows[-1].id, "type": "_cursor"}] if rows else [])
+                for e in rows if ok(e)] + [{"id": rows[-1].id, "type": "_cursor"}]
 
 
 @router.get("/events")
@@ -217,8 +291,13 @@ async def demo_seed(user: CurrentUser) -> dict[str, Any]:
     uid = user.id
 
     def _seed() -> dict[str, Any]:
+        from app.team.access import resolve_actor
+
         with session_scope() as s:
-            return seed_demo(s, uid)
+            u = s.get(User, uid)
+            assert u is not None
+            org_id = resolve_actor(s, u).org_id
+            return seed_demo(s, uid, org_id)
 
     result = await run_in_threadpool(_seed)
     await collect_sources(result["sources"], force=True)

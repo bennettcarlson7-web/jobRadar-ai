@@ -109,14 +109,21 @@ CANDIDATE_FIELDS = ("label", "full_name", "contact", "headline", "summary", "yea
                     "current_city", "timezone", "desired_roles", "target_seniority", "industries",
                     "preferred_countries", "work_arrangements", "role_tracks", "employment_types", "work_authorizations",
                     "salary_min", "salary_currency", "required_technologies", "excluded_technologies",
-                    "excluded_companies", "alert_min_priority", "digest_min_priority", "channels")
+                    "excluded_companies", "alert_min_priority", "digest_min_priority", "channels",
+                    "education", "certifications", "preferred_companies", "preferred_technologies",
+                    "desired_regions", "working_hours")
+# Set only by managers (PATCH /api/team/candidates/{id}).
+CANDIDATE_ADMIN_FIELDS = ("internal_ref", "authorization_status", "active", "daily_target", "user_id",
+                          "consent_note")
 
 
 def candidate_out(c: Candidate, *, full: bool = True) -> dict[str, Any]:
     out: dict[str, Any] = {"id": c.id, "is_demo": c.is_demo, "created_at": iso(c.created_at),
                            "updated_at": iso(c.updated_at)}
-    for f in CANDIDATE_FIELDS:
+    for f in CANDIDATE_FIELDS + CANDIDATE_ADMIN_FIELDS:
         out[f] = getattr(c, f)
+    out["organization_id"] = c.organization_id
+    out["consent_at"], out["consent_revoked_at"] = iso(c.consent_at), iso(c.consent_revoked_at)
     if full:
         out["skills"] = [skill_out(s) for s in c.skills]
         out["experiences"] = [experience_out(e) for e in c.experiences]
@@ -138,7 +145,11 @@ def material_out(m: ApplicationMaterial) -> dict[str, Any]:
     return {"id": m.id, "candidate_id": m.candidate_id, "posting_id": m.posting_id,
             "resume_version_id": m.resume_version_id, "kind": m.kind, "original": m.original, "content": m.content,
             "verification": m.verification, "flagged_gaps": m.flagged_gaps, "generator": m.generator,
-            "status": m.status, "approved_at": iso(m.approved_at), "created_at": iso(m.created_at)}
+            "status": m.status, "approved_at": iso(m.approved_at), "created_at": iso(m.created_at),
+            "approved_by_id": m.approved_by_id, "application_id": m.application_id, "version": m.version,
+            "parent_id": m.parent_id, "model": m.model,
+            # Drafts are AI/rule generated and not yet approved; only approved materials may be used.
+            "is_draft": m.status != "approved"}
 
 
 def application_out(a: Application) -> dict[str, Any]:
@@ -149,7 +160,15 @@ def application_out(a: Application) -> dict[str, Any]:
             "follow_up_at": iso(a.follow_up_at), "recruiter": a.recruiter, "referral_source": a.referral_source,
             "source_kind": a.source_kind, "notes": a.notes, "created_at": iso(a.created_at),
             "updated_at": iso(a.updated_at),
-            "events": [{"from": e.from_status, "to": e.to_status, "at": iso(e.at), "note": e.note} for e in a.events],
+            "organization_id": a.organization_id, "company_id": a.company_id, "bidder_id": a.bidder_id,
+            "reviewer_id": a.reviewer_id, "cover_letter_id": a.cover_letter_id, "origin": a.origin,
+            "match_snapshot": a.match_snapshot, "discovered_at": iso(a.discovered_at),
+            "assigned_at": iso(a.assigned_at), "recruiter_response_at": iso(a.recruiter_response_at),
+            "first_interview_at": iso(a.first_interview_at), "outcome": a.outcome, "submission": a.submission,
+            "quality_score": a.quality_score, "quality": a.quality, "review_status": a.review_status,
+            "rework_count": a.rework_count, "duplicate_attempts": a.duplicate_attempts,
+            "events": [{"from": e.from_status, "to": e.to_status, "at": iso(e.at), "note": e.note,
+                        "actor_id": e.actor_id, "details": e.details} for e in a.events],
             "interviews": [{"id": i.id, "scheduled_at": iso(i.scheduled_at), "kind": i.kind, "notes": i.notes}
                            for i in a.interviews]}
 

@@ -69,7 +69,7 @@ def test_busy_boards_are_polled_sooner(db: Session) -> None:
     ingest(db, busy, [job(str(i), f"Engineer {i}", published=NOW) for i in range(40)], NOW)
     ingest(db, quiet, [job("q1")], NOW)
     assert runner.adaptive_minutes(db, busy, IngestStats(), NOW) == 15
-    assert runner.adaptive_minutes(db, quiet, IngestStats(), NOW) == 60  # never slower than poll_minutes
+    assert runner.adaptive_minutes(db, quiet, IngestStats(), NOW) == 30  # employer-priority ceiling (priority 1)
     busy.poll_minutes = 10
     assert runner.adaptive_minutes(db, busy, IngestStats(), NOW) == 10
 

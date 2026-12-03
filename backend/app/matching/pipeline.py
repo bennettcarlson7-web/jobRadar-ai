@@ -278,7 +278,7 @@ def maybe_alert(session: Session, m: JobMatch, p: JobPosting, c: Candidate, now:
                 session.add(NotificationDelivery(candidate_id=c.id, alert_id=alert.id, channel=channel,
                                                  delivery_key=f"alert:{alert.id}:{channel}", next_attempt_at=now))
     emit(session, "alert.new", {"alert_id": alert.id, "candidate_id": c.id, "kind": kind,
-                                "title": p.title, "company": p.company.name}, owner_id=c.owner_id)
+                                "title": p.title, "company": p.company.name}, owner_id=c.owner_id, organization_id=c.organization_id)
     return alert
 
 
@@ -332,6 +332,8 @@ def _process_pending(session: Session, *, limit: int, allow_llm: bool, candidate
     cq = select(Candidate).options(selectinload(Candidate.skills), selectinload(Candidate.experiences))
     if candidate_ids is not None:
         cq = cq.where(Candidate.id.in_(candidate_ids))
+    else:  # background matching: only candidates who authorized the work and are active
+        cq = cq.where(Candidate.authorization_status == "authorized", Candidate.active.is_(True))
     candidates = session.scalars(cq).all()
     stats = {"analyzed": 0, "matched": 0, "alerts": 0, "failed": 0}
     if not postings:

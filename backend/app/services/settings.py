@@ -25,6 +25,9 @@ DEFAULTS: dict[str, Any] = {
     "retention.closed_job_days": 120,
     "retention.raw_payload_days": 30,
     "retention.resume_documents_days": 0,  # 0 = keep until the candidate deletes them
+    # Longest wait between checks of one employer, by employer priority (0 low .. 3 dream employer).
+    # Busy boards are checked sooner (see collectors/runner.py); the scheduler must run at least this often.
+    "polling.priority_minutes": {"0": 60, "1": 30, "2": 15, "3": 15},
 }
 
 
@@ -42,6 +45,8 @@ def _validate(key: str, value: Any) -> Any:
             total = sum(clean.values())
             if abs(total - 1.0) > 0.001:
                 raise ValueError(f"Weights must sum to 1.0 (got {total:.3f})")
+        if key == "polling.priority_minutes" and any(not 5 <= v <= 1440 for v in clean.values()):
+            raise ValueError("Polling intervals must be between 5 and 1440 minutes")
         if key == "priority.thresholds" and not (clean["apply_now"] > clean["review"] > clean["consider"]):
             raise ValueError("Thresholds must satisfy apply_now > review > consider")
         return clean

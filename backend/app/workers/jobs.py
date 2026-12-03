@@ -41,6 +41,7 @@ def collection_tick(source_ids: list[int] | None = None, force: bool = False, *,
         results = []
     out: dict[str, object] = {"sources": len(results), "failed": sum(1 for r in results if r.status == "failed")}
     out["matching"] = matching_tick(deadline=deadline)
+    out["team"] = team_tick(daily=False)
     return out
 
 
@@ -76,6 +77,68 @@ def maintenance_tick() -> None:
             build_digests(s)
     except Exception:
         logger.exception("maintenance tick failed")
+    rematch_changed_profiles()
+    team_tick(daily=True)
+
+
+def rematch_changed_profiles(*, budget_seconds: float = 60.0, max_candidates: int = 10) -> int:
+    """Re-score candidates whose approved facts changed since their matches were computed."""
+    from sqlalchemy import func
+
+    from app.matching.pipeline import rematch_candidate
+    from app.models import Candidate, JobMatch
+
+    done = 0
+    try:
+        with session_scope() as s:
+            last = (select(JobMatch.candidate_id, func.max(JobMatch.computed_at).label("at"))
+                    .group_by(JobMatch.candidate_id).subquery())
+            ids = list(s.scalars(select(Candidate.id).join(last, last.c.candidate_id == Candidate.id).where(
+                Candidate.authorization_status == "authorized", Candidate.active.is_(True),
+                Candidate.updated_at > last.c.at).limit(max_candidates)))
+        deadline = time.monotonic() + budget_seconds
+        for cid in ids:
+            if time.monotonic() > deadline:
+                break
+            offset: int | None = 0
+            while offset is not None and time.monotonic() < deadline:
+                with session_scope() as s:
+                    offset = rematch_candidate(s, cid, offset=offset, budget_seconds=20)["next_offset"]
+            done += 1
+    except Exception:
+        logger.exception("profile rematch failed")
+    return done
+
+
+def team_tick(*, daily: bool) -> dict[str, int]:
+    """Team work: expire stale claims, fill the opportunity pool, auto-assign, and (daily) flag stale work
+    and send managers their summary. Idempotent; safe to run from several workers."""
+    from datetime import timedelta as _td
+
+    from app.models import Organization
+    from app.team import analytics, assignments, notify
+
+    out = {"pooled": 0, "auto_assigned": 0, "claims_expired": 0, "jobs_closed": 0, "summaries": 0}
+    try:
+        with session_scope() as s:
+            for k, v in assignments.expire(s).items():
+                out[k] += v
+            for org in s.scalars(select(Organization).where(Organization.is_active.is_(True))).all():
+                out["pooled"] += assignments.generate_pool(s, org)
+                out["auto_assigned"] += len(assignments.auto_assign(s, org))
+                if daily:
+                    today = utcnow().date()
+                    for a in assignments.stale(s, org):
+                        notify.stale_assignment(s, a, today)
+                    yesterday_end = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+                    f = analytics.Filters(start=yesterday_end - _td(days=1), end=yesterday_end)
+                    if notify.members(s, org.id, "manager"):
+                        summary = analytics.overview(s, org, f)
+                        out["summaries"] += notify.daily_summary(s, org, today, {"kpis": {
+                            k: v["value"] for k, v in summary["kpis"].items()}})
+    except Exception:
+        logger.exception("team tick failed")
+    return out
 
 
 def retention_tick() -> dict[str, int]:

@@ -85,10 +85,32 @@ def record_failure(session: Session, src: JobSource, run: CollectionRun, error: 
     run.error = error[:1000]
     run.finished_at = utcnow()
     emit(session, "source.failed", {"source_id": src.id, "error": error[:200]})
+    if src.status in ("failing", "disabled"):
+        try:
+            from app.team import notify
+
+            with session.begin_nested():
+                notify.source_failure(session, src, now.date())
+        except Exception:  # notifying must never break collection
+            logging.getLogger("jobradar.collect").exception("source failure notification failed")
+
+
+def priority_minutes(session: Session | None, src: JobSource) -> int:
+    """The longest interval for this employer, from the configurable per-priority setting."""
+    if session is None:
+        return src.poll_minutes
+    from app.services.settings import get_setting
+
+    table = get_setting(session, "polling.priority_minutes")
+    prio = str(max(0, min(3, int(src.company.priority if src.company else 1))))
+    return int(table.get(prio, 30))
 
 
 def adaptive_minutes(session: Session | None, src: JobSource, stats: IngestStats, now: datetime) -> int:
-    """Minutes until the next poll: sooner for boards that publish often (bounded by poll_minutes)."""
+    """Minutes until the next poll: the employer-priority interval, shortened for boards that publish often.
+
+    (Before the team edition this was capped by each source's own poll_minutes, which left every starter
+    employer at 60 minutes; poll_minutes now only sets the failure-backoff base.)"""
     if session is None:
         return src.poll_minutes
     recent = session.scalar(select(func.count()).select_from(JobPosting).where(
@@ -96,7 +118,7 @@ def adaptive_minutes(session: Session | None, src: JobSource, stats: IngestStats
         JobPosting.discovery_class.in_(("new_confirmed", "new_unconfirmed", "reposted")))) or 0
     per_day = (recent + stats.new) / ADAPTIVE_WINDOW.days
     tier = next(minutes for floor, minutes in ADAPTIVE_TIERS if per_day >= floor)
-    return max(5, min(tier, src.poll_minutes))
+    return max(5, min(tier, priority_minutes(session, src), src.poll_minutes))
 
 
 def record_success(src: JobSource, run: CollectionRun, stats: IngestStats, now: datetime,

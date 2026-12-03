@@ -51,7 +51,7 @@ def test_confidence_reflects_evidence_not_fit(db: Session, user: User) -> None:
     full = make_candidate(db, user)
     for s in ("Docker", "Terraform", "Go", "Redis"):
         db.add(CandidateSkill(candidate_id=full.id, skill=s, approved=True, evidence="test"))
-    empty = Candidate(owner_id=user.id, label="Empty", timezone="UTC")
+    empty = Candidate(owner_id=user.id, label="Empty", timezone="UTC", authorization_status="authorized")
     db.add(empty)
     db.flush()
     src = make_source(db)

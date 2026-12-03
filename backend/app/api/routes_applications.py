@@ -10,9 +10,24 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.analytics.service import dashboard, full_analytics
-from app.api.deps import DB, CurrentUser, OwnedCandidate, owned_candidate
+from app.api.deps import (
+    DB,
+    CurrentActor,
+    CurrentUser,
+    EditCandidate,
+    ViewCandidate,
+    WorkCandidate,
+    owned_candidate,
+)
 from app.api.serializers import alert_out, application_out, delivery_out, material_out
-from app.applications.service import ApplicationError, attach_material, change_status, create_application
+from app.applications.service import (
+    ApplicationError,
+    DuplicateApplication,
+    Submission,
+    attach_material,
+    change_status,
+    create_application,
+)
 from app.core.timeutil import as_utc, utcnow
 from app.models import (
     APPLICATION_STATUSES,
@@ -33,6 +48,8 @@ from app.notifications.service import (
 )
 from app.resumes.export import resume_docx, resume_pdf, text_docx, text_pdf
 from app.resumes.tailor import TailorError, tailor_resume, verify_material
+from app.team.access import audit
+from app.team.policy import policy
 
 router = APIRouter(tags=["applications"])
 
@@ -47,7 +64,8 @@ class TailorIn(BaseModel):
 
 
 @router.post("/candidates/{candidate_id}/tailor", status_code=201)
-def tailor(body: TailorIn, c: OwnedCandidate, db: DB) -> list[dict[str, Any]]:
+def tailor(body: TailorIn, c: WorkCandidate, db: DB, actor: CurrentActor) -> list[dict[str, Any]]:
+    """Generate drafts from the candidate's approved facts only. Drafts must be approved before use."""
     p = db.get(JobPosting, body.posting_id)
     if p is None:
         raise HTTPException(404, "Job not found")
@@ -56,23 +74,29 @@ def tailor(body: TailorIn, c: OwnedCandidate, db: DB) -> list[dict[str, Any]]:
                              cover_letter=body.cover_letter)
     except TailorError as exc:
         raise HTTPException(422, str(exc)) from exc
+    from app.team.materials import version_new_materials
+
+    version_new_materials(db, mats, actor.user.id)
+    from app.team import notify
+
+    notify.materials_for_approval(db, c, p.id, [m.id for m in mats])
     db.commit()
     return [material_out(m) for m in mats]
 
 
 @router.get("/candidates/{candidate_id}/materials")
-def list_materials(c: OwnedCandidate, db: DB, posting_id: int | None = None) -> list[dict[str, Any]]:
+def list_materials(c: ViewCandidate, db: DB, posting_id: int | None = None) -> list[dict[str, Any]]:
     q = select(ApplicationMaterial).where(ApplicationMaterial.candidate_id == c.id)
     if posting_id is not None:
         q = q.where(ApplicationMaterial.posting_id == posting_id)
     return [material_out(m) for m in db.scalars(q.order_by(ApplicationMaterial.id.desc()).limit(100))]
 
 
-def _material(db: DB, user: CurrentUser, material_id: int) -> ApplicationMaterial:
+def _material(db: DB, user: CurrentUser, material_id: int, need: str = "view") -> ApplicationMaterial:
     m = db.get(ApplicationMaterial, material_id)
     if m is None:
         raise HTTPException(404, "Material not found")
-    owned_candidate(db, user, m.candidate_id)
+    owned_candidate(db, user, m.candidate_id, need)
     return m
 
 
@@ -88,8 +112,8 @@ class MaterialEdit(BaseModel):
 @router.put("/materials/{material_id}")
 def edit_material(material_id: int, body: MaterialEdit, db: DB, user: CurrentUser) -> dict[str, Any]:
     """Candidate edits re-run verification; any edit returns the material to draft."""
-    m = _material(db, user, material_id)
-    c = owned_candidate(db, user, m.candidate_id)
+    m = _material(db, user, material_id, "work")
+    c = owned_candidate(db, user, m.candidate_id, "work")
     from app.matching.facts import build_facts
 
     if m.kind == "tailored_resume":
@@ -104,14 +128,19 @@ def edit_material(material_id: int, body: MaterialEdit, db: DB, user: CurrentUse
 
 @router.post("/materials/{material_id}/{decision}")
 def decide_material(material_id: int, decision: Literal["approve", "reject"], db: DB, user: CurrentUser) -> dict[str, Any]:
-    m = _material(db, user, material_id)
+    """Approval needs the 'approve' permission (managers, reviewers, the candidate): bidders prepare drafts but
+    cannot approve their own."""
+    m = _material(db, user, material_id, "approve")
     if decision == "approve":
         if m.kind == "tailored_resume" and not m.verification.get("passed"):
             raise HTTPException(422, "Resolve the verification issues before approving: "
                                 + "; ".join(m.verification.get("issues", [])[:3]))
-        m.status, m.approved_at = "approved", utcnow()
+        m.status, m.approved_at, m.approved_by_id = "approved", utcnow(), user.id
     else:
-        m.status, m.approved_at = "rejected", None
+        m.status, m.approved_at, m.approved_by_id = "rejected", None, None
+    from app.team.access import resolve_actor
+
+    audit(db, resolve_actor(db, user), "material", decision + "d", "material", m.id, kind=m.kind)
     db.commit()
     return material_out(m)
 
@@ -121,6 +150,14 @@ def export_material(material_id: int, db: DB, user: CurrentUser, format: Literal
     """Approved materials export clean; drafts are watermarked as not approved for external use."""
     m = _material(db, user, material_id)
     draft = m.status != "approved"
+    if m.kind in ("outreach_draft", "interview_prep"):
+        body = str(m.content.get("body", ""))
+        title = "Recruiter outreach draft" if m.kind == "outreach_draft" else "Interview preparation"
+        data = text_docx(title, body, draft=draft) if format == "docx" else text_pdf(title, body, draft=draft)
+        media = "application/pdf" if format == "pdf" else \
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        return Response(data, media_type=media, headers={
+            "Content-Disposition": f'attachment; filename="{m.kind.replace("_", "-")}-{m.id}.{format}"'})
     if m.kind == "tailored_resume":
         data = resume_docx(m.content, draft=draft) if format == "docx" else resume_pdf(m.content, draft=draft)
         name = "resume"
@@ -150,6 +187,13 @@ class ApplicationIn(BaseModel):
     notes: str | None = Field(None, max_length=5000)
 
 
+class SubmissionIn(BaseModel):
+    method: Literal["employer_site", "email", "referral", "recruiter", "other"]
+    reference: str | None = Field(None, max_length=200)
+    submitted_at: datetime | None = None
+    note: str | None = Field(None, max_length=500)
+
+
 class ApplicationPatch(BaseModel):
     status: str | None = None
     status_note: str | None = Field(None, max_length=500)
@@ -160,23 +204,32 @@ class ApplicationPatch(BaseModel):
     resume_version_id: int | None = None
     material_id: int | None = None
     applied_at: datetime | None = None
+    submission: SubmissionIn | None = None  # required to mark an application applied
 
 
 @router.get("/candidates/{candidate_id}/applications")
-def list_applications(c: OwnedCandidate, db: DB) -> dict[str, Any]:
+def list_applications(c: ViewCandidate, db: DB) -> dict[str, Any]:
     apps = db.scalars(select(Application).where(Application.candidate_id == c.id)
                       .order_by(Application.updated_at.desc())).all()
     return {"statuses": APPLICATION_STATUSES, "items": [application_out(a) for a in apps]}
 
 
 @router.post("/candidates/{candidate_id}/applications", status_code=201)
-def add_application(body: ApplicationIn, c: OwnedCandidate, db: DB) -> dict[str, Any]:
+def add_application(body: ApplicationIn, c: WorkCandidate, db: DB, actor: CurrentActor) -> dict[str, Any]:
     posting = db.get(JobPosting, body.posting_id) if body.posting_id else None
     if body.posting_id and posting is None:
         raise HTTPException(404, "Job not found")
     try:
         a = create_application(db, c, posting, status=body.status, company_name=body.company_name,
-                               job_title=body.job_title, application_url=body.application_url, notes=body.notes)
+                               job_title=body.job_title, application_url=body.application_url, notes=body.notes,
+                               actor_id=actor.user.id,
+                               bidder_id=actor.user.id if actor.role == "bidder" else None)
+    except DuplicateApplication as exc:
+        from app.team import notify
+
+        notify.duplicate_attempt(db, exc.existing, actor.user.id)
+        db.commit()  # keep the duplicate-attempt record
+        raise HTTPException(409, {"message": str(exc), "existing_id": exc.existing.id}) from exc
     except ApplicationError as exc:
         raise HTTPException(422, str(exc)) from exc
     db.commit()
@@ -184,29 +237,38 @@ def add_application(body: ApplicationIn, c: OwnedCandidate, db: DB) -> dict[str,
     return application_out(a)
 
 
-def _application(db: DB, user: CurrentUser, application_id: int) -> Application:
+def _application(db: DB, user: CurrentUser, application_id: int, need: str = "view") -> Application:
     a = db.get(Application, application_id)
     if a is None:
         raise HTTPException(404, "Application not found")
-    owned_candidate(db, user, a.candidate_id)
+    owned_candidate(db, user, a.candidate_id, need)
+    from app.team.access import resolve_actor
+
+    actor = resolve_actor(db, user)
+    if actor.role == "bidder" and a.bidder_id not in (None, user.id):
+        raise HTTPException(404, "Application not found")
     return a
 
 
 @router.patch("/applications/{application_id}")
-def update_application(application_id: int, body: ApplicationPatch, db: DB, user: CurrentUser) -> dict[str, Any]:
-    a = _application(db, user, application_id)
+def update_application(application_id: int, body: ApplicationPatch, db: DB, actor: CurrentActor) -> dict[str, Any]:
+    user = actor.user
+    a = _application(db, user, application_id, "work")
     data = body.model_dump(exclude_unset=True)
     try:
         if "material_id" in data and data["material_id"] is not None:
-            attach_material(db, a, _material(db, user, data["material_id"]))
+            attach_material(db, a, _material(db, user, data["material_id"], "work"))
         for k in ("notes", "recruiter", "referral_source", "resume_version_id"):
             if k in data:
                 setattr(a, k, data[k])
-        for k in ("follow_up_at", "applied_at"):
-            if k in data:
-                setattr(a, k, as_utc(data[k]))
-        if body.status:
-            change_status(db, a, body.status, body.status_note)
+        if "follow_up_at" in data:
+            a.follow_up_at = as_utc(data["follow_up_at"])
+        sub = body.submission
+        submission = Submission(method=sub.method, reference=sub.reference, note=sub.note,
+                                submitted_at=sub.submitted_at or body.applied_at) if sub else None
+        if body.status or submission:
+            change_status(db, a, body.status or a.status, body.status_note, actor_id=user.id,
+                          submission=submission, policy=policy(actor.org))
     except ApplicationError as exc:
         raise HTTPException(422, str(exc)) from exc
     a.updated_at = utcnow()
@@ -216,8 +278,10 @@ def update_application(application_id: int, body: ApplicationPatch, db: DB, user
 
 
 @router.delete("/applications/{application_id}", status_code=204)
-def delete_application(application_id: int, db: DB, user: CurrentUser) -> None:
-    db.delete(_application(db, user, application_id))
+def delete_application(application_id: int, db: DB, actor: CurrentActor) -> None:
+    a = _application(db, actor.user, application_id, "manage")
+    audit(db, actor, "application", "deleted", "application", a.id, status=a.status)
+    db.delete(a)
     db.commit()
 
 
@@ -228,9 +292,18 @@ class InterviewIn(BaseModel):
 
 
 @router.post("/applications/{application_id}/interviews", status_code=201)
-def add_interview(application_id: int, body: InterviewIn, db: DB, user: CurrentUser) -> dict[str, Any]:
-    a = _application(db, user, application_id)
-    db.add(Interview(application_id=a.id, scheduled_at=as_utc(body.scheduled_at), kind=body.kind, notes=body.notes))
+def add_interview(application_id: int, body: InterviewIn, db: DB, actor: CurrentActor) -> dict[str, Any]:
+    a = _application(db, actor.user, application_id, "work")
+    if a.submission is None:
+        raise HTTPException(422, "Record the submission before adding interviews")
+    when = as_utc(body.scheduled_at)
+    db.add(Interview(application_id=a.id, scheduled_at=when, kind=body.kind, notes=body.notes))
+    if a.first_interview_at is None:
+        a.first_interview_at = utcnow()
+    if a.status in ("applied", "recruiter_response", "screening"):
+        target = "final_interview" if "final" in body.kind.lower() else "technical_interview"
+        change_status(db, a, target, f"Interview scheduled ({body.kind})", actor_id=actor.user.id,
+                      policy=policy(actor.org))
     db.commit()
     db.refresh(a)
     return application_out(a)
@@ -239,8 +312,8 @@ def add_interview(application_id: int, body: InterviewIn, db: DB, user: CurrentU
 @router.get("/applications/{application_id}/autofill")
 def autofill(application_id: int, db: DB, user: CurrentUser) -> dict[str, Any]:
     """Copy-ready answers for official application forms. JobRadar never submits forms itself."""
-    a = _application(db, user, application_id)
-    c = owned_candidate(db, user, a.candidate_id)
+    a = _application(db, user, application_id, "work")
+    c = owned_candidate(db, user, a.candidate_id, "work")
     contact = c.contact or {}
     return {"apply_url": a.application_url, "note": "Open the official application form and paste these values. "
                                                     "Review everything before submitting.",
@@ -255,7 +328,7 @@ def autofill(application_id: int, db: DB, user: CurrentUser) -> dict[str, Any]:
 # --- Alerts and notifications -------------------------------------------------------------------
 
 @router.get("/candidates/{candidate_id}/alerts")
-def list_alerts(c: OwnedCandidate, db: DB, unread_only: bool = False, limit: int = 100) -> dict[str, Any]:
+def list_alerts(c: ViewCandidate, db: DB, unread_only: bool = False, limit: int = 100) -> dict[str, Any]:
     q = select(Alert).where(Alert.candidate_id == c.id)
     if unread_only:
         q = q.where(Alert.read_at.is_(None))
@@ -267,12 +340,12 @@ def list_alerts(c: OwnedCandidate, db: DB, unread_only: bool = False, limit: int
 
 
 @router.get("/candidates/{candidate_id}/notifications/summary")
-def notifications_summary(c: OwnedCandidate, db: DB) -> dict[str, Any]:
+def notifications_summary(c: ViewCandidate, db: DB) -> dict[str, Any]:
     return delivery_summary(db, c)
 
 
 @router.post("/candidates/{candidate_id}/notifications/retry-failed")
-def notifications_retry_failed(c: OwnedCandidate, db: DB) -> dict[str, int]:
+def notifications_retry_failed(c: EditCandidate, db: DB) -> dict[str, int]:
     n = retry_failed(db, c.id)
     db.commit()
     return {"requeued": n}
@@ -290,7 +363,7 @@ def mark_read(alert_id: int, db: DB, user: CurrentUser) -> dict[str, Any]:
 
 
 @router.post("/candidates/{candidate_id}/alerts/read-all")
-def mark_all_read(c: OwnedCandidate, db: DB) -> dict[str, int]:
+def mark_all_read(c: ViewCandidate, db: DB) -> dict[str, int]:
     n = 0
     for a in db.scalars(select(Alert).where(Alert.candidate_id == c.id, Alert.read_at.is_(None))):
         a.read_at = utcnow()
@@ -304,7 +377,7 @@ class TestNotificationIn(BaseModel):
 
 
 @router.post("/candidates/{candidate_id}/notifications/test")
-def test_notification(body: TestNotificationIn, c: OwnedCandidate) -> dict[str, Any]:
+def test_notification(body: TestNotificationIn, c: EditCandidate) -> dict[str, Any]:
     ch = c.channels or {}
     try:
         if body.channel == "email":
@@ -325,10 +398,10 @@ def test_notification(body: TestNotificationIn, c: OwnedCandidate) -> dict[str, 
 # --- Analytics ----------------------------------------------------------------------------------
 
 @router.get("/candidates/{candidate_id}/dashboard")
-def candidate_dashboard(c: OwnedCandidate, db: DB) -> dict[str, Any]:
+def candidate_dashboard(c: ViewCandidate, db: DB) -> dict[str, Any]:
     return dashboard(db, c)
 
 
 @router.get("/candidates/{candidate_id}/analytics")
-def candidate_analytics(c: OwnedCandidate, db: DB, days: int = 30) -> dict[str, Any]:
+def candidate_analytics(c: ViewCandidate, db: DB, days: int = 30) -> dict[str, Any]:
     return full_analytics(db, c, max(1, min(days, 365)))

@@ -11,8 +11,11 @@ from app.core.timeutil import utcnow
 from app.models import FeedEvent
 
 
-def emit(session: Session, type_: str, payload: dict[str, Any] | None = None, owner_id: int | None = None) -> None:
-    session.add(FeedEvent(type=type_, payload=payload or {}, owner_id=owner_id))
+def emit(session: Session, type_: str, payload: dict[str, Any] | None = None, owner_id: int | None = None,
+         organization_id: int | None = None) -> None:
+    """`organization_id` limits an event to one organization; events carrying a `candidate_id` are further
+    limited to users who may see that candidate."""
+    session.add(FeedEvent(type=type_, payload=payload or {}, owner_id=owner_id, organization_id=organization_id))
 
 
 def prune_events(session: Session, keep_hours: int = 48) -> int:

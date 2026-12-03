@@ -70,8 +70,11 @@ def test_application_lifecycle_and_material_gate(client: TestClient, seeded: dic
     export = client.get(f"/api/materials/{resume['id']}/export", params={"format": "pdf"})
     assert export.status_code == 200 and "DRAFT" not in export.headers["content-disposition"]
     r = client.patch(f"/api/applications/{app['id']}", json={"material_id": resume["id"], "status": "applied"})
-    assert r.status_code == 200 and r.json()["applied_at"]
-    client.patch(f"/api/applications/{app['id']}", json={"status": "recruiter_screening"})
+    assert r.status_code == 422 and "Confirm the submission" in r.json()["detail"]  # opening the page is not applying
+    r = client.patch(f"/api/applications/{app['id']}", json={"material_id": resume["id"], "status": "applied",
+                                                            "submission": {"method": "employer_site"}})
+    assert r.status_code == 200 and r.json()["applied_at"] and r.json()["submission"]["method"] == "employer_site"
+    client.patch(f"/api/applications/{app['id']}", json={"status": "screening"})
     analytics = client.get(f"/api/candidates/{cid}/analytics").json()
     assert analytics["recruiter_response_rate"]["value"] == 1.0
     assert analytics["offer_conversion_rate"]["value"] is None  # no interviews yet: missing, not zero

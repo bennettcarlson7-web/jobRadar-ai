@@ -18,6 +18,8 @@ from app.api import (
     routes_jobs,
     routes_sources,
     routes_system,
+    routes_team,
+    routes_work,
 )
 from app.core.config import get_settings
 from app.core.logging import configure_logging
@@ -72,7 +74,8 @@ def create_app(*, start_scheduler: bool | None = None) -> FastAPI:
     def liveness() -> dict[str, str]:
         return {"status": "ok"}
 
-    for module in (routes_system, routes_sources, routes_jobs, routes_candidates, routes_applications, routes_cron):
+    for module in (routes_system, routes_sources, routes_jobs, routes_candidates, routes_applications, routes_cron,
+                   routes_team, routes_work):
         app.include_router(module.router, prefix="/api")
 
     if FRONTEND_DIST.exists():

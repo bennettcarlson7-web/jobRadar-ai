@@ -200,7 +200,7 @@ def simulate(action: str, board: str | None = None) -> dict[str, Any]:
         return result
 
 
-def seed_demo(session: Session, owner_id: int) -> dict[str, Any]:
+def seed_demo(session: Session, owner_id: int, organization_id: int | None = None) -> dict[str, Any]:
     created_sources = []
     for c in DEMO_COMPANIES:
         company = session.scalar(select(Company).where(Company.name == c["name"]))
@@ -221,7 +221,8 @@ def seed_demo(session: Session, owner_id: int) -> dict[str, Any]:
     cand = session.scalar(select(Candidate).where(Candidate.owner_id == owner_id, Candidate.is_demo.is_(True)))
     if cand is None:
         cand = Candidate(
-            owner_id=owner_id, label="Demo candidate (synthetic)", full_name="Alex Example", is_demo=True,
+            owner_id=owner_id, organization_id=organization_id, authorization_status="authorized",
+            internal_ref="DEMO", consent_note="Synthetic demo profile", label="Demo candidate (synthetic)", full_name="Alex Example", is_demo=True,
             contact={"email": "alex@example.com"}, headline="Senior Software Engineer, AI and backend",
             summary="Backend engineer who moved into applied AI, building retrieval and evaluation systems.",
             years_experience=7.0, current_country="US", current_city="Example City", timezone="America/New_York",

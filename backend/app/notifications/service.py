@@ -134,6 +134,16 @@ def _send(d: NotificationDelivery, c: Candidate) -> None:
         raise DeliveryError(f"Unknown channel {d.channel}", retryable=False)
 
 
+def _send_to_member(session: Session, d: NotificationDelivery) -> None:
+    """Team notifications go to the member's own account email only."""
+    from app.models import User
+
+    user = session.get(User, d.user_id) if d.user_id else None
+    if user is None or not user.email or d.channel != "email":
+        raise DeliveryError("No email address for this team member", retryable=False)
+    send_email(user.email, d.subject, d.body)
+
+
 # --- Delivery loop ------------------------------------------------------------------------------
 
 def _fill_content(session: Session, d: NotificationDelivery, c: Candidate) -> None:
@@ -169,12 +179,15 @@ def deliver_pending(session_factory: Any, *, limit: int = 50) -> dict[str, int]:
                 continue
             d = s.get(NotificationDelivery, did)
             assert d is not None
-            c = s.get(Candidate, d.candidate_id)
-            assert c is not None
-            _fill_content(s, d, c)
+            c = s.get(Candidate, d.candidate_id) if d.candidate_id is not None else None
+            if c is not None:
+                _fill_content(s, d, c)
             d.attempts += 1
             try:
-                _send(d, c)
+                if c is not None:
+                    _send(d, c)
+                else:
+                    _send_to_member(s, d)
             except DeliveryError as exc:
                 d.last_error = str(exc)[:500]
                 if exc.retryable and d.attempts < MAX_ATTEMPTS:

@@ -200,7 +200,7 @@ class ImportIn(BaseModel):
 @router.post("/jobs/import", status_code=201)
 async def import_job(body: ImportIn, db: DB, user: CurrentUser) -> dict[str, Any]:
     if body.candidate_id is not None:
-        owned_candidate(db, user, body.candidate_id)
+        owned_candidate(db, user, body.candidate_id, "work")
     if body.url:
         try:
             async with HttpClient(max_retries=1) as http:
@@ -242,8 +242,8 @@ class FlagIn(BaseModel):
     value: bool = True
 
 
-def _match_for(db: DB, user: CurrentUser, posting_id: int, candidate_id: int) -> JobMatch:
-    owned_candidate(db, user, candidate_id)
+def _match_for(db: DB, user: CurrentUser, posting_id: int, candidate_id: int, need: str = "work") -> JobMatch:
+    owned_candidate(db, user, candidate_id, need)
     m = db.scalar(select(JobMatch).where(JobMatch.candidate_id == candidate_id, JobMatch.posting_id == posting_id))
     if m is None:
         raise HTTPException(404, "This job has not been matched for the candidate yet")
@@ -279,7 +279,7 @@ def referral(posting_id: int, body: FlagIn, db: DB, user: CurrentUser) -> dict[s
 
 @router.post("/jobs/{posting_id}/rematch")
 def rematch(posting_id: int, body: FlagIn, db: DB, user: CurrentUser) -> dict[str, Any]:
-    owned_candidate(db, user, body.candidate_id)
+    owned_candidate(db, user, body.candidate_id, "view")
     if db.get(JobPosting, posting_id) is None:
         raise HTTPException(404, "Job not found")
     stats = process_pending(db, posting_ids=[posting_id], candidate_ids=[body.candidate_id], allow_llm=True)

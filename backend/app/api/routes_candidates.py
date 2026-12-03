@@ -7,11 +7,18 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from starlette.concurrency import run_in_threadpool
 
-from app.api.deps import DB, CurrentUser, OwnedCandidate
+from app.api.deps import (
+    DB,
+    CurrentActor,
+    EditCandidate,
+    ManageCandidate,
+    ManagerActor,
+    ViewCandidate,
+)
 from app.api.serializers import (
     CANDIDATE_FIELDS,
     candidate_out,
@@ -25,6 +32,7 @@ from app.candidates.resume_parse import ResumeParseError, parse_resume
 from app.core import storage
 from app.core.config import get_settings
 from app.core.security import UploadRejected, detect_upload_kind, sha256_hex
+from app.core.timeutil import utcnow
 from app.db import session_scope
 from app.matching.pipeline import rematch_candidate
 from app.matching.roletrack import Track as RoleTrack
@@ -37,6 +45,8 @@ from app.models import (
     ResumeVersion,
     SavedSearch,
 )
+from app.team.access import audit, visible_candidates
+from app.team.candidates import next_internal_ref
 
 router = APIRouter(tags=["candidates"])
 
@@ -77,6 +87,24 @@ class CandidateIn(BaseModel):
     alert_min_priority: float = Field(85, ge=0, le=100)
     digest_min_priority: float = Field(70, ge=0, le=100)
     channels: dict[str, Any] = {}
+    education: list[str] = Field(default_factory=list, max_length=30)
+    certifications: list[str] = Field(default_factory=list, max_length=50)
+    preferred_companies: list[str] = Field(default_factory=list, max_length=200)
+    preferred_technologies: list[str] = Field(default_factory=list, max_length=100)
+    desired_regions: list[str] = Field(default_factory=list, max_length=30)
+    working_hours: dict[str, str] | None = None
+
+    @field_validator("working_hours")
+    @classmethod
+    def _hours(cls, v: dict[str, str] | None) -> dict[str, str] | None:
+        import re as _re
+
+        if v is None:
+            return v
+        out: dict[str, str] = {k: v[k] for k in ("start", "end") if k in v}
+        if any(not _re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", x) for x in out.values()):
+            raise ValueError("Working hours use HH:MM, for example 09:00")
+        return out
 
     @field_validator("timezone")
     @classmethod
@@ -118,34 +146,56 @@ def _apply(c: Candidate, data: dict[str, Any]) -> None:
 
 
 @router.get("/candidates")
-def list_candidates(db: DB, user: CurrentUser) -> list[dict[str, Any]]:
-    return [candidate_out(c, full=False) for c in db.scalars(select(Candidate).where(Candidate.owner_id == user.id)
+def list_candidates(db: DB, actor: CurrentActor) -> list[dict[str, Any]]:
+    """Candidates the signed-in user may see: all in the organization for managers and reviewers, assigned
+    ones for bidders, their own profile for candidate accounts."""
+    return [candidate_out(c, full=False) for c in db.scalars(select(Candidate).where(visible_candidates(actor))
                                                              .order_by(Candidate.id))]
 
 
-@router.post("/candidates", status_code=201)
-def create_candidate(body: CandidateIn, db: DB, user: CurrentUser) -> dict[str, Any]:
-    c = Candidate(owner_id=user.id, label=body.label)
-    _apply(c, body.model_dump())
+def new_candidate(db: DB, actor: CurrentActor, label: str, **kw: Any) -> Candidate:
+    """A candidate in the actor's organization. Personal workspaces (the only member is the profile owner)
+    are authorized at once; team candidates start 'pending' until a manager records their consent."""
+    from app.models import OrganizationMembership
+
+    members = db.scalar(select(func.count()).select_from(OrganizationMembership).where(
+        OrganizationMembership.organization_id == actor.org_id)) or 0
+    personal = members <= 1
+    c = Candidate(owner_id=actor.user.id, label=label, organization_id=actor.org_id,
+                  internal_ref=next_internal_ref(db, actor.org_id),
+                  authorization_status="authorized" if personal else "pending",
+                  consent_at=utcnow() if personal else None,
+                  consent_note="Own profile" if personal else None, **kw)
     db.add(c)
+    db.flush()
+    audit(db, actor, "candidate", "created", "candidate", c.id, label=label)
+    return c
+
+
+@router.post("/candidates", status_code=201)
+def create_candidate(body: CandidateIn, db: DB, actor: ManagerActor) -> dict[str, Any]:
+    c = new_candidate(db, actor, body.label)
+    _apply(c, body.model_dump())
     db.commit()
     return candidate_out(c)
 
 
 @router.get("/candidates/{candidate_id}")
-def get_candidate(c: OwnedCandidate) -> dict[str, Any]:
+def get_candidate(c: ViewCandidate) -> dict[str, Any]:
     return candidate_out(c)
 
 
 @router.patch("/candidates/{candidate_id}")
-def update_candidate(body: CandidatePatch, c: OwnedCandidate, db: DB) -> dict[str, Any]:
+def update_candidate(body: CandidatePatch, c: EditCandidate, db: DB) -> dict[str, Any]:
     _apply(c, body.model_dump(exclude_unset=True))
     db.commit()
     return candidate_out(c)
 
 
 @router.delete("/candidates/{candidate_id}", status_code=204)
-def delete_candidate(c: OwnedCandidate, db: DB) -> None:
+def delete_candidate(c: ManageCandidate, db: DB, actor: CurrentActor) -> None:
+    """Deletes the profile and everything derived from it (documents, matches, applications)."""
+    audit(db, actor, "candidate", "deleted", "candidate", c.id, label=c.label)
     for d in db.scalars(select(ResumeDocument).where(ResumeDocument.candidate_id == c.id)):
         storage.delete(d.storage_path)
     db.delete(c)
@@ -153,7 +203,7 @@ def delete_candidate(c: OwnedCandidate, db: DB) -> None:
 
 
 @router.post("/candidates/{candidate_id}/rematch")
-async def rematch(c: OwnedCandidate, offset: int = 0) -> dict[str, Any]:
+async def rematch(c: ViewCandidate, offset: int = 0) -> dict[str, Any]:
     """Re-score jobs for this profile. Each call works for about 20 seconds; repeat with `next_offset` until None."""
     cid = c.id
 
@@ -180,7 +230,7 @@ class SkillPatch(BaseModel):
 
 
 @router.post("/candidates/{candidate_id}/skills", status_code=201)
-def add_skill(body: SkillIn, c: OwnedCandidate, db: DB) -> dict[str, Any]:
+def add_skill(body: SkillIn, c: EditCandidate, db: DB) -> dict[str, Any]:
     s = CandidateSkill(candidate_id=c.id, skill=normalize_skill(body.skill), years=body.years,
                        evidence=body.evidence, approved=body.approved, source="manual")
     try:
@@ -200,7 +250,7 @@ def _skill(db: DB, c: Candidate, skill_id: int) -> CandidateSkill:
 
 
 @router.patch("/candidates/{candidate_id}/skills/{skill_id}")
-def update_skill(skill_id: int, body: SkillPatch, c: OwnedCandidate, db: DB) -> dict[str, Any]:
+def update_skill(skill_id: int, body: SkillPatch, c: EditCandidate, db: DB) -> dict[str, Any]:
     s = _skill(db, c, skill_id)
     for k, v in body.model_dump(exclude_unset=True).items():
         setattr(s, k, v)
@@ -209,7 +259,7 @@ def update_skill(skill_id: int, body: SkillPatch, c: OwnedCandidate, db: DB) -> 
 
 
 @router.delete("/candidates/{candidate_id}/skills/{skill_id}", status_code=204)
-def delete_skill(skill_id: int, c: OwnedCandidate, db: DB) -> None:
+def delete_skill(skill_id: int, c: EditCandidate, db: DB) -> None:
     db.delete(_skill(db, c, skill_id))
     db.commit()
 
@@ -237,7 +287,7 @@ class ExperiencePatch(ExperienceIn):
 
 
 @router.post("/candidates/{candidate_id}/experiences", status_code=201)
-def add_experience(body: ExperienceIn, c: OwnedCandidate, db: DB) -> dict[str, Any]:
+def add_experience(body: ExperienceIn, c: EditCandidate, db: DB) -> dict[str, Any]:
     e = CandidateExperience(candidate_id=c.id, source="manual", **body.model_dump())
     e.technologies = [normalize_skill(t) for t in e.technologies]
     db.add(e)
@@ -253,7 +303,7 @@ def _exp(db: DB, c: Candidate, exp_id: int) -> CandidateExperience:
 
 
 @router.patch("/candidates/{candidate_id}/experiences/{exp_id}")
-def update_experience(exp_id: int, body: ExperiencePatch, c: OwnedCandidate, db: DB) -> dict[str, Any]:
+def update_experience(exp_id: int, body: ExperiencePatch, c: EditCandidate, db: DB) -> dict[str, Any]:
     e = _exp(db, c, exp_id)
     for k, v in body.model_dump(exclude_unset=True).items():
         setattr(e, k, [normalize_skill(t) for t in v] if k == "technologies" else v)
@@ -262,7 +312,7 @@ def update_experience(exp_id: int, body: ExperiencePatch, c: OwnedCandidate, db:
 
 
 @router.delete("/candidates/{candidate_id}/experiences/{exp_id}", status_code=204)
-def delete_experience(exp_id: int, c: OwnedCandidate, db: DB) -> None:
+def delete_experience(exp_id: int, c: EditCandidate, db: DB) -> None:
     db.delete(_exp(db, c, exp_id))
     db.commit()
 
@@ -303,7 +353,7 @@ async def _store_resume(db: DB, c: Candidate, parsed: tuple[str, str, bytes, str
 
 
 @router.post("/candidates/from-resume", status_code=201)
-async def create_from_resume(db: DB, user: CurrentUser, file: Annotated[UploadFile, File()],
+async def create_from_resume(db: DB, actor: ManagerActor, file: Annotated[UploadFile, File()],
                              timezone: Annotated[str, Form(max_length=60)] = "UTC") -> dict[str, Any]:
     """Upload a CV and get a completed profile: the quickest way to start."""
     parsed = await _read_resume(file)
@@ -315,21 +365,19 @@ async def create_from_resume(db: DB, user: CurrentUser, file: Annotated[UploadFi
         ZoneInfo(timezone)
     except (ZoneInfoNotFoundError, ValueError):
         timezone = "UTC"
-    c = Candidate(owner_id=user.id, label="My profile", timezone=timezone)
-    db.add(c)
-    db.flush()
+    c = new_candidate(db, actor, "My profile", timezone=timezone)
     return await _store_resume(db, c, parsed, fill=True)
 
 
 @router.post("/candidates/{candidate_id}/documents", status_code=201)
-async def upload_resume(c: OwnedCandidate, db: DB, file: Annotated[UploadFile, File()],
+async def upload_resume(c: EditCandidate, db: DB, file: Annotated[UploadFile, File()],
                         fill_profile: bool = True) -> dict[str, Any]:
     """Store a CV and (by default) complete the profile from it; `fill_profile=false` keeps it as a draft."""
     return await _store_resume(db, c, await _read_resume(file), fill=fill_profile)
 
 
 @router.get("/candidates/{candidate_id}/documents")
-def list_documents(c: OwnedCandidate, db: DB) -> list[dict[str, Any]]:
+def list_documents(c: ViewCandidate, db: DB) -> list[dict[str, Any]]:
     return [document_out(d) for d in db.scalars(select(ResumeDocument).where(ResumeDocument.candidate_id == c.id)
                                                 .order_by(ResumeDocument.id.desc()))]
 
@@ -342,7 +390,7 @@ def _doc(db: DB, c: Candidate, doc_id: int) -> ResumeDocument:
 
 
 @router.post("/candidates/{candidate_id}/documents/{doc_id}/fill")
-def fill_from_document(doc_id: int, c: OwnedCandidate, db: DB) -> dict[str, Any]:
+def fill_from_document(doc_id: int, c: EditCandidate, db: DB) -> dict[str, Any]:
     """Fill the profile from a CV that is already stored (e.g. uploaded before automatic filling existed).
     Same rules as an upload: typed values are kept, nothing is duplicated."""
     d = _doc(db, c, doc_id)
@@ -356,12 +404,12 @@ def fill_from_document(doc_id: int, c: OwnedCandidate, db: DB) -> dict[str, Any]
 
 
 @router.get("/candidates/{candidate_id}/readiness")
-def get_readiness(c: OwnedCandidate, db: DB) -> dict[str, Any]:
+def get_readiness(c: ViewCandidate, db: DB) -> dict[str, Any]:
     return autofill.readiness(db, c)
 
 
 @router.get("/candidates/{candidate_id}/documents/{doc_id}/original")
-def download_original(doc_id: int, c: OwnedCandidate, db: DB) -> Response:
+def download_original(doc_id: int, c: ViewCandidate, db: DB) -> Response:
     d = _doc(db, c, doc_id)
     return Response(storage.load(d.storage_path), media_type=MEDIA_TYPES.get(d.kind, "text/plain"),
                     headers={"Content-Disposition": f'attachment; filename="{d.filename}"'})
@@ -378,7 +426,7 @@ class ApplyDraftIn(BaseModel):
 
 
 @router.post("/candidates/{candidate_id}/documents/{doc_id}/apply")
-def apply_draft(doc_id: int, body: ApplyDraftIn, c: OwnedCandidate, db: DB) -> dict[str, Any]:
+def apply_draft(doc_id: int, body: ApplyDraftIn, c: EditCandidate, db: DB) -> dict[str, Any]:
     d = _doc(db, c, doc_id)
     if d.review_status == "applied":
         raise HTTPException(409, "This CV was already added to the profile")
@@ -427,7 +475,7 @@ def apply_draft(doc_id: int, body: ApplyDraftIn, c: OwnedCandidate, db: DB) -> d
 
 
 @router.delete("/candidates/{candidate_id}/documents/{doc_id}", status_code=204)
-def delete_document(doc_id: int, c: OwnedCandidate, db: DB) -> None:
+def delete_document(doc_id: int, c: EditCandidate, db: DB) -> None:
     d = _doc(db, c, doc_id)
     storage.delete(d.storage_path)
     db.delete(d)
@@ -447,7 +495,7 @@ class VersionIn(BaseModel):
 
 
 @router.get("/candidates/{candidate_id}/resume-versions")
-def list_versions(c: OwnedCandidate, db: DB) -> list[dict[str, Any]]:
+def list_versions(c: ViewCandidate, db: DB) -> list[dict[str, Any]]:
     return [version_out(v) for v in db.scalars(select(ResumeVersion).where(ResumeVersion.candidate_id == c.id)
                                                .order_by(ResumeVersion.id))]
 
@@ -459,7 +507,7 @@ def _check_exps(c: Candidate, ids: list[int]) -> None:
 
 
 @router.post("/candidates/{candidate_id}/resume-versions", status_code=201)
-def create_version(body: VersionIn, c: OwnedCandidate, db: DB) -> dict[str, Any]:
+def create_version(body: VersionIn, c: EditCandidate, db: DB) -> dict[str, Any]:
     _check_exps(c, body.experience_ids)
     v = ResumeVersion(candidate_id=c.id, **body.model_dump())
     v.skills = [normalize_skill(s) for s in v.skills]
@@ -469,7 +517,7 @@ def create_version(body: VersionIn, c: OwnedCandidate, db: DB) -> dict[str, Any]
 
 
 @router.put("/candidates/{candidate_id}/resume-versions/{version_id}")
-def update_version(version_id: int, body: VersionIn, c: OwnedCandidate, db: DB) -> dict[str, Any]:
+def update_version(version_id: int, body: VersionIn, c: EditCandidate, db: DB) -> dict[str, Any]:
     v = db.get(ResumeVersion, version_id)
     if v is None or v.candidate_id != c.id:
         raise HTTPException(404, "Resume version not found")
@@ -482,7 +530,7 @@ def update_version(version_id: int, body: VersionIn, c: OwnedCandidate, db: DB) 
 
 
 @router.delete("/candidates/{candidate_id}/resume-versions/{version_id}", status_code=204)
-def delete_version(version_id: int, c: OwnedCandidate, db: DB) -> None:
+def delete_version(version_id: int, c: EditCandidate, db: DB) -> None:
     v = db.get(ResumeVersion, version_id)
     if v is None or v.candidate_id != c.id:
         raise HTTPException(404, "Resume version not found")
@@ -498,13 +546,13 @@ class SavedSearchIn(BaseModel):
 
 
 @router.get("/candidates/{candidate_id}/saved-searches")
-def list_saved(c: OwnedCandidate, db: DB) -> list[dict[str, Any]]:
+def list_saved(c: ViewCandidate, db: DB) -> list[dict[str, Any]]:
     return [{"id": s.id, "name": s.name, "filters": s.filters}
             for s in db.scalars(select(SavedSearch).where(SavedSearch.candidate_id == c.id).order_by(SavedSearch.id))]
 
 
 @router.post("/candidates/{candidate_id}/saved-searches", status_code=201)
-def create_saved(body: SavedSearchIn, c: OwnedCandidate, db: DB) -> dict[str, Any]:
+def create_saved(body: SavedSearchIn, c: ViewCandidate, db: DB) -> dict[str, Any]:
     s = SavedSearch(candidate_id=c.id, name=body.name, filters=body.filters)
     db.add(s)
     db.commit()
@@ -512,7 +560,7 @@ def create_saved(body: SavedSearchIn, c: OwnedCandidate, db: DB) -> dict[str, An
 
 
 @router.delete("/candidates/{candidate_id}/saved-searches/{search_id}", status_code=204)
-def delete_saved(search_id: int, c: OwnedCandidate, db: DB) -> None:
+def delete_saved(search_id: int, c: ViewCandidate, db: DB) -> None:
     s = db.get(SavedSearch, search_id)
     if s is None or s.candidate_id != c.id:
         raise HTTPException(404, "Saved search not found")

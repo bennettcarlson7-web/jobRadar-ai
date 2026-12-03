@@ -18,7 +18,7 @@ from starlette.concurrency import run_in_threadpool
 from app.adapters.base import SourceConfig
 from app.adapters.http import FetchError, HttpClient
 from app.adapters.registry import ADAPTERS, PLANNED_SOURCES, get_adapter
-from app.api.deps import DB, AdminUser, CurrentUser
+from app.api.deps import DB, CurrentUser, StaffActor, WatchlistAdmin
 from app.api.serializers import company_out, source_out
 from app.collectors.runner import collect_sources
 from app.core.config import get_settings
@@ -125,7 +125,7 @@ def list_companies(db: DB, user: CurrentUser) -> list[dict[str, Any]]:
 
 
 @router.post("/companies", status_code=201)
-def create_company(body: CompanyIn, db: DB, user: AdminUser) -> dict[str, Any]:
+def create_company(body: CompanyIn, db: DB, user: WatchlistAdmin) -> dict[str, Any]:
     c = Company(name=body.name.strip(), normalized_name=normalize_company(body.name), website=body.website,
                 careers_url=body.careers_url, industry=body.industry, headquarters=body.headquarters,
                 priority=body.priority, notes=body.notes)
@@ -139,7 +139,7 @@ def create_company(body: CompanyIn, db: DB, user: AdminUser) -> dict[str, Any]:
 
 
 @router.patch("/companies/{company_id}")
-def update_company(company_id: int, body: CompanyPatch, db: DB, user: AdminUser) -> dict[str, Any]:
+def update_company(company_id: int, body: CompanyPatch, db: DB, user: WatchlistAdmin) -> dict[str, Any]:
     c = db.get(Company, company_id)
     if c is None:
         raise HTTPException(404, "Company not found")
@@ -152,7 +152,7 @@ def update_company(company_id: int, body: CompanyPatch, db: DB, user: AdminUser)
 
 
 @router.delete("/companies/{company_id}", status_code=204)
-def delete_company(company_id: int, db: DB, user: AdminUser) -> None:
+def delete_company(company_id: int, db: DB, user: WatchlistAdmin) -> None:
     c = db.get(Company, company_id)
     if c is None:
         raise HTTPException(404, "Company not found")
@@ -161,7 +161,7 @@ def delete_company(company_id: int, db: DB, user: AdminUser) -> None:
 
 
 @router.post("/companies/{company_id}/sources", status_code=201)
-def add_source(company_id: int, body: SourceIn, db: DB, user: AdminUser) -> dict[str, Any]:
+def add_source(company_id: int, body: SourceIn, db: DB, user: WatchlistAdmin) -> dict[str, Any]:
     c = db.get(Company, company_id)
     if c is None:
         raise HTTPException(404, "Company not found")
@@ -171,7 +171,7 @@ def add_source(company_id: int, body: SourceIn, db: DB, user: AdminUser) -> dict
 
 
 @router.post("/companies/import")
-async def import_companies(db: DB, user: AdminUser, file: Annotated[UploadFile, File()]) -> dict[str, Any]:
+async def import_companies(db: DB, user: WatchlistAdmin, file: Annotated[UploadFile, File()]) -> dict[str, Any]:
     """Bulk import. CSV columns: name, website, careers_url, industry, headquarters, priority, ats, board, feed_url,
     region, poll_minutes. JSON: a list of objects with the same keys (or CompanyIn objects with `sources`)."""
     raw = await file.read()
@@ -235,7 +235,7 @@ def adapters(user: CurrentUser) -> dict[str, Any]:
 
 
 @router.patch("/sources/{source_id}")
-def update_source(source_id: int, body: SourcePatch, db: DB, user: AdminUser) -> dict[str, Any]:
+def update_source(source_id: int, body: SourcePatch, db: DB, user: WatchlistAdmin) -> dict[str, Any]:
     s = db.get(JobSource, source_id)
     if s is None:
         raise HTTPException(404, "Source not found")
@@ -256,7 +256,7 @@ def update_source(source_id: int, body: SourcePatch, db: DB, user: AdminUser) ->
 
 
 @router.delete("/sources/{source_id}", status_code=204)
-def delete_source(source_id: int, db: DB, user: AdminUser) -> None:
+def delete_source(source_id: int, db: DB, user: WatchlistAdmin) -> None:
     s = db.get(JobSource, source_id)
     if s is None:
         raise HTTPException(404, "Source not found")
@@ -265,7 +265,7 @@ def delete_source(source_id: int, db: DB, user: AdminUser) -> None:
 
 
 @router.post("/sources/{source_id}/test")
-async def test_source(source_id: int, db: DB, user: AdminUser) -> dict[str, Any]:
+async def test_source(source_id: int, db: DB, user: WatchlistAdmin) -> dict[str, Any]:
     """Fetch without storing anything: confirms the board identifier works and shows a sample."""
     s = db.get(JobSource, source_id)
     if s is None:
@@ -285,7 +285,7 @@ async def test_source(source_id: int, db: DB, user: AdminUser) -> dict[str, Any]
 
 
 @router.post("/sources/run-all")
-async def run_all_sources(db: DB, user: AdminUser) -> dict[str, Any]:
+async def run_all_sources(db: DB, user: WatchlistAdmin) -> dict[str, Any]:
     """Poll every enabled source now, then match and send alerts. Useful where scheduled collection is
     infrequent (Vercel's free plan runs cron jobs once a day). Bounded like a cron tick; sources that did
     not fit stay due and can be run again."""
@@ -303,7 +303,7 @@ async def run_all_sources(db: DB, user: AdminUser) -> dict[str, Any]:
 
 
 @router.post("/sources/refresh")
-async def refresh_sources(db: DB, user: AdminUser) -> dict[str, Any]:
+async def refresh_sources(db: DB, user: StaffActor) -> dict[str, Any]:
     """Called when the app opens: fill an empty watchlist with the starter employers, then poll every
     source not checked within `auto_refresh_minutes`, oldest first. Bounded in time; when sources are
     left over (`remaining` > 0) the client calls again. Leases stop two open tabs polling one source."""
@@ -362,7 +362,7 @@ def _iso(dt: datetime | None) -> str | None:
 
 
 @router.post("/sources/{source_id}/run")
-async def run_source(source_id: int, db: DB, user: AdminUser) -> dict[str, Any]:
+async def run_source(source_id: int, db: DB, user: WatchlistAdmin) -> dict[str, Any]:
     if db.get(JobSource, source_id) is None:
         raise HTTPException(404, "Source not found")
     results = await collect_sources([source_id], force=True)
