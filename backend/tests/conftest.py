@@ -40,7 +40,11 @@ NOW = datetime.now(UTC).replace(microsecond=0)  # real time: alert windows use t
 
 @pytest.fixture
 def engine(tmp_path: Path):  # type: ignore[no-untyped-def]
-    eng = make_engine(f"sqlite:///{(tmp_path / 'test.db').as_posix()}")
+    # JOBRADAR_TEST_PG_URL runs the suite against a real (disposable!) Postgres; every table is dropped first.
+    pg = os.environ.get("JOBRADAR_TEST_PG_URL")
+    eng = make_engine(pg if pg else f"sqlite:///{(tmp_path / 'test.db').as_posix()}")
+    if pg:
+        Base.metadata.drop_all(eng)
     Base.metadata.create_all(eng)
     set_engine(eng)
     yield eng

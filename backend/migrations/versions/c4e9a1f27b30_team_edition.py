@@ -285,6 +285,8 @@ def upgrade() -> None:
     op.execute(f"UPDATE candidates SET organization_id = {default_org}, authorization_status = 'authorized', "
                f"consent_at = created_at, consent_note = 'Profile created by the account holder' "
                f"WHERE organization_id IS NULL")
+    padded = "LPAD(CAST(id AS TEXT), 4, '0')" if dialect == "postgresql" else "substr('0000' || id, -4, 4)"
+    op.execute(f"UPDATE candidates SET internal_ref = 'CAND-' || {padded} WHERE internal_ref IS NULL")
     op.execute(f"UPDATE applications SET organization_id = {default_org} WHERE organization_id IS NULL")
     op.execute(f"UPDATE feed_events SET organization_id = {default_org} WHERE owner_id IS NOT NULL")
     op.execute("UPDATE applications SET company_id = (SELECT p.company_id FROM job_postings p "

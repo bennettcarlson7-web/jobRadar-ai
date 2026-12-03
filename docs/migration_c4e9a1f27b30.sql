@@ -304,6 +304,8 @@ INSERT INTO organization_memberships (organization_id, user_id, role, active, pr
 
 UPDATE candidates SET organization_id = (SELECT id FROM organizations WHERE slug = 'default'), authorization_status = 'authorized', consent_at = created_at, consent_note = 'Profile created by the account holder' WHERE organization_id IS NULL;
 
+UPDATE candidates SET internal_ref = 'CAND-' || LPAD(CAST(id AS TEXT), 4, '0') WHERE internal_ref IS NULL;
+
 UPDATE applications SET organization_id = (SELECT id FROM organizations WHERE slug = 'default') WHERE organization_id IS NULL;
 
 UPDATE feed_events SET organization_id = (SELECT id FROM organizations WHERE slug = 'default') WHERE owner_id IS NOT NULL;

@@ -41,7 +41,8 @@ def test_migration_moves_existing_data_into_a_default_organization_and_rolls_bac
         org = c.execute(text("SELECT id, slug FROM organizations")).one()
         assert org.slug == "default"
         assert c.execute(text("SELECT role FROM organization_memberships WHERE user_id = 1")).scalar() == "manager"
-        cand = c.execute(text("SELECT organization_id, authorization_status, active, label FROM candidates")).one()
+        cand = c.execute(text("SELECT organization_id, authorization_status, active, label, internal_ref FROM candidates")).one()
+        assert cand.internal_ref == "CAND-0001"
         assert cand.organization_id == org.id and cand.authorization_status == "authorized" and cand.active
         assert cand.label == "Ricky"  # existing data untouched
         a = c.execute(text("SELECT status, organization_id, origin FROM applications")).one()

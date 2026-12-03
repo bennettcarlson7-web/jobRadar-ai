@@ -81,7 +81,7 @@ export function TeamCandidatesPage() {
             <tr key={c.id} data-testid="candidate-row">
               <td className="px-3 py-2"><input type="checkbox" aria-label={`Compare ${c.label}`} checked={picked.includes(c.id)}
                 onChange={(e) => setPicked(e.target.checked ? [...picked, c.id].slice(-6) : picked.filter((x) => x !== c.id))} /></td>
-              <td className="px-3 py-2"><div className="font-medium">{c.label}</div><div className="text-xs text-slate-500">{c.internal_ref} · {c.headline ?? "no headline"}</div></td>
+              <td className="px-3 py-2"><div className="font-medium">{c.label}</div><div className="text-xs text-slate-500">{[c.internal_ref, c.headline].filter(Boolean).join(" · ") || "No headline yet"}</div></td>
               <td className="px-3 py-2">
                 <Badge tone={c.authorization_status === "authorized" ? "green" : c.authorization_status === "revoked" ? "red" : "amber"}>{c.authorization_status}</Badge>
                 {!c.active && <Badge tone="slate">paused</Badge>}

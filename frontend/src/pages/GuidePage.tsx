@@ -23,10 +23,24 @@ export function GuidePage() {
         <strong>never applies or contacts employers for you</strong>. You always apply on the employer's official page.
       </Notice>
 
+      <Card title="Working as a team">
+        <ul className="list-disc space-y-1.5 pl-5 text-sm text-slate-700 dark:text-slate-300">
+          <li><B>Managers</B> add people in <Go to="/team">Team members</Go> (each with their own login), record each
+            candidate's consent and choose their bidders in <Go to="/candidates">Candidates</Go>, and follow results in the
+            Overview. New matching jobs fill the work pool in <Go to="/assignments">Assignments</Go> automatically.</li>
+          <li><B>Bidders</B> work from <Go to="/workspace">My workspace</Go>: claim, start, generate drafts from the
+            candidate's approved facts, send for review when asked, apply on the official page, then record the submission
+            with its confirmation. J/K moves through the queue.</li>
+          <li><B>Reviewers</B> approve or correct applications in <Go to="/reviews">Quality reviews</Go>.</li>
+          <li>Nothing is ever submitted or sent to employers automatically, and duplicate applications for the same
+            candidate and job are blocked.</li>
+        </ul>
+      </Card>
+
       <Card title="Browse right away, no setup needed">
         <p className="text-sm text-slate-700 dark:text-slate-300">
           You don't need a profile or resume to see jobs. JobRadar starts with 28 well-known employers, such as
-          Stripe, Airbnb, Spotify and Notion, and checks them automatically, so the <Go to="/">Dashboard</Go> and{" "}
+          Stripe, Airbnb, Spotify and Notion, and checks them automatically, so <Go to="/operations">Daily operations</Go> and{" "}
           <Go to="/jobs">Live job feed</Go> list their newest jobs. Only <B>remote jobs open to the US</B> are kept: a role
           is included when its location names the US (or North America) or it is remote with no country limit. You can remove any of them or add your own in the{" "}
           <Go to="/watchlist">Employer watchlist</Go>. The setup below adds what only a profile can give: fit scores,
@@ -36,7 +50,7 @@ export function GuidePage() {
 
       <Card title="Personalize it (about 5 minutes)">
         <ol className="space-y-4">
-          <Step n={1} title={<>Upload your CV in <Go to="/candidates">Profile &amp; CV</Go></>}>
+          <Step n={1} title={<>Upload your CV in <Go to="/profile">Profile &amp; CV</Go></>}>
             <p>
               Click <B>Upload CV</B> (or drop the file on the box): PDF, Word (.docx), text or JSON Resume, up to 4 MB.
               Your profile is filled in from it: name, contact details, headline, summary, years of experience, desired
