@@ -5,6 +5,7 @@ import type { Candidate, Experience, WorkAuth } from "../types/api";
 import { useCandidate } from "../hooks/useCandidate";
 import { Badge, Button, Card, Details, ErrorState, Field, InlineError, Input, Loading, PageHeader, Select, Textarea } from "../components/ui";
 import { CvCard, CvUpload } from "../features/CvUpload";
+import { useRematch } from "../hooks/useRematch";
 
 const list = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
 const join = (a: string[] | undefined) => (a ?? []).join(", ");
@@ -81,13 +82,7 @@ function CandidateEditor({ id }: { id: number }) {
     qc.invalidateQueries({ queryKey: ["candidate", id] });
     qc.invalidateQueries({ queryKey: ["candidates"] });
   };
-  const rematch = useMutation({
-    mutationFn: () => api.post<{ matched: number }>(`/candidates/${id}/rematch`),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["jobs"] });
-      qc.invalidateQueries({ queryKey: ["dashboard"] });
-    },
-  });
+  const rematch = useRematch();
   if (q.isLoading) return <Loading />;
   if (q.error || !q.data) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
   const c = q.data;
@@ -97,8 +92,11 @@ function CandidateEditor({ id }: { id: number }) {
         <h2 className="text-lg font-semibold">{c.label}</h2>
         {c.is_demo && <Badge tone="violet">Synthetic demo</Badge>}
         <div className="flex-1" />
-        <Button onClick={() => rematch.mutate()} busy={rematch.isPending}>Re-run matching</Button>
-        {rematch.data && <span className="text-xs text-slate-500">{rematch.data.matched} jobs re-scored</span>}
+        <Button onClick={() => rematch.mutate(id)} busy={rematch.isPending}>Re-run matching</Button>
+        {rematch.isPending && rematch.progress && (
+          <span className="text-xs text-slate-500">{rematch.progress.done} of {rematch.progress.total} jobs…</span>
+        )}
+        {rematch.data && !rematch.isPending && <span className="text-xs text-slate-500">{rematch.data.matched} jobs re-scored</span>}
       </div>
       <InlineError error={rematch.error} />
       <CvCard candidateId={c.id} />

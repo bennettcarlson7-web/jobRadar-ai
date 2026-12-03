@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../services/api";
 import type { AutofillResult, ResumeDocument, ResumeUploadResult } from "../types/api";
 import { useCandidate } from "../hooks/useCandidate";
+import { useRematch } from "../hooks/useRematch";
 import { formatDateTime } from "../services/format";
 import { Button, Card, InlineError, cx } from "../components/ui";
 
@@ -32,13 +33,7 @@ export function CvUpload({ big = false }: { big?: boolean }) {
   const [dragging, setDragging] = useState(false);
   const [result, setResult] = useState<AutofillResult | null>(null);
 
-  const rematch = useMutation({
-    mutationFn: (id: number) => api.post<{ matched: number }>(`/candidates/${id}/rematch`),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["jobs"] });
-      qc.invalidateQueries({ queryKey: ["dashboard"] });
-    },
-  });
+  const rematch = useRematch();
   const upload = useMutation({
     mutationFn: (file: File) =>
       candidateId == null
@@ -99,16 +94,17 @@ export function CvUpload({ big = false }: { big?: boolean }) {
       </div>
       <InlineError error={upload.error} />
       {result && (
-        <CvResult result={result} scoring={rematch.isPending} scored={rematch.data?.matched} error={rematch.error}
-                  onClose={() => setResult(null)} />
+        <CvResult result={result} scoring={rematch.isPending} progress={rematch.progress} scored={rematch.data?.matched}
+                  error={rematch.error} onClose={() => setResult(null)} />
       )}
     </div>
   );
 }
 
-function CvResult({ result, scoring, scored, error, onClose }: {
+function CvResult({ result, scoring, progress, scored, error, onClose }: {
   result: AutofillResult;
   scoring: boolean;
+  progress: { done: number; total: number } | null;
   scored?: number;
   error: unknown;
   onClose: () => void;
@@ -139,7 +135,7 @@ function CvResult({ result, scoring, scored, error, onClose }: {
       </div>
       <div className="pl-5">
         {scoring ? (
-          "Scoring every job against your profile…"
+          `Scoring every job against your profile…${progress ? ` ${progress.done} of ${progress.total}` : ""}`
         ) : scored != null ? (
           <>
             {scored} jobs scored.{" "}

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from datetime import timedelta
 from typing import Any
 
@@ -317,18 +318,29 @@ def process_pending(session: Session, *, limit: int = 300, allow_llm: bool = Tru
     return stats
 
 
-def rematch_candidate(session: Session, candidate_id: int, *, limit: int = 2000) -> dict[str, int]:
-    """Recompute all open, analyzed postings for one candidate (after a profile change)."""
+def rematch_candidate(session: Session, candidate_id: int, *, limit: int = 2000, offset: int = 0,
+                      budget_seconds: float | None = None, batch: int = 200) -> dict[str, Any]:
+    """Recompute open, analyzed postings for one candidate (after a profile change), newest first.
+
+    With `budget_seconds`, stops after the batch that crosses the budget and returns `next_offset` so the caller
+    can continue in another request (each stays short on serverless hosts). `next_offset` is None when done.
+    """
     ids = list(session.scalars(select(JobPosting.id).where(
         JobPosting.status == "open", JobPosting.canonical_id.is_(None), JobPosting.analysis_status == "done"
-    ).order_by(JobPosting.first_seen_at.desc()).limit(limit)))
-    if not ids:
-        return {"analyzed": 0, "matched": 0, "alerts": 0, "failed": 0}
-    out = {"analyzed": 0, "matched": 0, "alerts": 0, "failed": 0}
-    for i in range(0, len(ids), 200):
-        part = process_pending(session, posting_ids=ids[i:i + 200], candidate_ids=[candidate_id], allow_llm=False)
-        for k in out:
+    ).order_by(JobPosting.first_seen_at.desc(), JobPosting.id.desc()).limit(limit)))
+    out: dict[str, Any] = {"analyzed": 0, "matched": 0, "alerts": 0, "failed": 0}
+    started = time.monotonic()
+    i = max(0, offset)
+    while i < len(ids):
+        part = process_pending(session, posting_ids=ids[i:i + batch], candidate_ids=[candidate_id], allow_llm=False)
+        for k in ("analyzed", "matched", "alerts", "failed"):
             out[k] += part[k]
+        i += batch
+        if budget_seconds is not None and time.monotonic() - started >= budget_seconds:
+            break
+    out["total"] = len(ids)
+    out["done"] = min(i, len(ids))
+    out["next_offset"] = i if i < len(ids) else None
     return out
 
 

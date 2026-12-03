@@ -204,3 +204,20 @@ def test_pending_posting_with_current_requirements_is_marked_done(db: Session) -
     db.flush()
     stats = process_pending(db, allow_llm=False)
     assert stats["analyzed"] == 0 and p.analysis_status == "done"
+
+
+def test_rematch_runs_in_resumable_rounds(db: Session, user: User) -> None:
+    from app.matching.pipeline import rematch_candidate
+
+    src = make_source(db)
+    ingest(db, src, [job(str(i), f"Python Engineer {i}") for i in range(5)], NOW)
+    process_pending(db, allow_llm=False)
+    cand = make_candidate(db, user)
+    first = rematch_candidate(db, cand.id, budget_seconds=0, batch=2)
+    assert (first["total"], first["done"], first["next_offset"]) == (5, 2, 2)
+    offset, matched = first["next_offset"], first["matched"]
+    while offset is not None:
+        step = rematch_candidate(db, cand.id, offset=offset, budget_seconds=0, batch=2)
+        offset, matched = step["next_offset"], matched + step["matched"]
+    assert matched == 5
+    assert rematch_candidate(db, cand.id)["next_offset"] is None  # no budget: everything in one call

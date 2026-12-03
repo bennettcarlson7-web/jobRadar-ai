@@ -151,12 +151,13 @@ def delete_candidate(c: OwnedCandidate, db: DB) -> None:
 
 
 @router.post("/candidates/{candidate_id}/rematch")
-async def rematch(c: OwnedCandidate) -> dict[str, Any]:
+async def rematch(c: OwnedCandidate, offset: int = 0) -> dict[str, Any]:
+    """Re-score jobs for this profile. Each call works for about 20 seconds; repeat with `next_offset` until None."""
     cid = c.id
 
-    def _run() -> dict[str, int]:
+    def _run() -> dict[str, Any]:
         with session_scope() as s:
-            return rematch_candidate(s, cid)
+            return rematch_candidate(s, cid, offset=offset, budget_seconds=20.0)
 
     return await run_in_threadpool(_run)
 
