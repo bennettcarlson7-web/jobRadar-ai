@@ -13,6 +13,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.candidates.resume_parse import ResumeParseError, structure_json, structure_text
 from app.core.config import get_settings
 from app.matching.extract import seniority_from_title
 from app.matching.taxonomy import normalize_skill
@@ -54,6 +55,22 @@ def validate_extraction(draft: dict[str, Any]) -> list[str]:
 
 def _category(text: str) -> str:
     return next((cat for pattern, cat in _CATEGORIES if re.search(pattern, text, re.I)), "general")
+
+
+def refresh_extraction(doc: ResumeDocument) -> bool:
+    """Re-read a stored, not-yet-applied CV with the current reader. CVs uploaded earlier were read by older
+    versions (which, for example, mistook wrapped bullet lines for job titles). Returns True if re-read."""
+    if doc.review_status != "pending" or not doc.extracted_text:
+        return False
+    try:
+        if doc.kind == "json":
+            draft = structure_json(doc.extracted_text.encode("utf-8"))
+        else:
+            draft = structure_text(doc.extracted_text)
+    except ResumeParseError:
+        return False
+    doc.extraction = draft.to_dict()
+    return True
 
 
 def fill_profile(db: Session, c: Candidate, doc: ResumeDocument) -> dict[str, Any]:

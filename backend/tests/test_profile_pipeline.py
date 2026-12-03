@@ -72,3 +72,18 @@ def test_thin_cv_warns_and_makes_no_empty_master_resume(client: TestClient) -> N
     assert fill["created_resume_version"] is None  # no approved experience to put in it
     assert any("No dated jobs" in w for w in fill["warnings"]) and any("Only 2 skills" in w for w in fill["warnings"])
     assert client.get(f"/api/candidates/{cid}/resume-versions").json() == []
+
+
+def test_a_stored_cv_is_re_read_with_the_current_reader(client: TestClient) -> None:
+    from app.db import session_scope
+    from app.models import ResumeDocument
+
+    cid, doc_id = _legacy(client)
+    with session_scope() as s:  # what an older reader stored: a wrapped bullet line taken for a job title
+        d = s.get(ResumeDocument, doc_id)
+        assert d is not None
+        d.extraction = {**d.extraction, "experiences": [
+            {"company": "Example Corp", "title": "processing 3 million events per day.", "start_date": "2021-01",
+             "end_date": None, "is_current": True, "bullets": [], "technologies": [], "location": None}]}
+    c = client.post(f"/api/candidates/{cid}/documents/{doc_id}/fill").json()["candidate"]
+    assert sorted(e["title"] for e in c["experiences"]) == ["Senior Backend Engineer", "Software Engineer"]

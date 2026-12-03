@@ -10,6 +10,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import lru_cache
 from typing import Any
 
 from app.core.security import sha256_hex
@@ -21,7 +22,7 @@ from app.matching.facts import CandidateFacts
 from app.matching.taxonomy import RELATED_CREDIT, best_related, find_skills
 from app.models import JobPosting, JobRequirements
 
-SCORING_VERSION = "fit-1.0"
+SCORING_VERSION = "fit-1.1"
 NEUTRAL = 0.7  # used when the posting does not state a criterion; flagged in the explanation
 
 
@@ -74,6 +75,18 @@ def job_text(p: JobPosting, r: JobRequirements | None) -> str:
     return "\n".join(parts)
 
 
+@lru_cache(maxsize=4096)
+def _local_vector(text: str) -> tuple[float, ...]:
+    """Local (hashing) vector of a profile text. Experience entries don't change between jobs, so re-scoring
+    1,000 jobs embeds each one once instead of once per job."""
+    return tuple(hashing_embedder().embed([text])[0])
+
+
+@lru_cache(maxsize=16384)
+def _skills_in(text: str) -> tuple[str, ...]:
+    return tuple(s for s, _ in find_skills(text))
+
+
 def compute_fit(p: JobPosting, r: JobRequirements, f: CandidateFacts, weights: dict[str, float],
                 *, job_vec: list[float] | None = None) -> FitResult:
     required = [s.skill for s in r.skills if s.kind == "required"]
@@ -103,12 +116,12 @@ def compute_fit(p: JobPosting, r: JobRequirements, f: CandidateFacts, weights: d
     for e in f.experiences:
         overlap = sorted(e.technologies & all_job_skills)
         for b in e.bullets:
-            overlap += [s for s, _ in find_skills(b) if s in all_job_skills and s not in overlap]
-        sim = cosine(job_vec, emb.embed([f"{e.title}\n" + "\n".join(e.bullets)])[0])
+            overlap += [s for s in _skills_in(b) if s in all_job_skills and s not in overlap]
+        sim = cosine(job_vec, list(_local_vector(f"{e.title}\n" + "\n".join(e.bullets))))
         skill_part = len(set(overlap)) / len(all_job_skills) if all_job_skills else 0.0
         recency = 1.0 if e.months_since_end <= 24 else 0.85 if e.months_since_end <= 60 else 0.7
         relevance = min(1.0, (0.6 * skill_part + 0.4 * min(1.0, sim * 2.5)) * recency * 1.25)
-        top_bullets = sorted(e.bullets, key=lambda b: -sum(1 for s, _ in find_skills(b) if s in all_job_skills))[:2]
+        top_bullets = sorted(e.bullets, key=lambda b: -sum(1 for s in _skills_in(b) if s in all_job_skills))[:2]
         evidence.append({"experience_id": e.id, "title": e.title, "company": e.company,
                          "relevance": round(relevance, 3), "matched_skills": sorted(set(overlap)),
                          "highlights": top_bullets})
@@ -142,6 +155,10 @@ def compute_fit(p: JobPosting, r: JobRequirements, f: CandidateFacts, weights: d
     domains = [d.lower() for d in (r.domains or [])]
     if not domains:
         dom_score = NEUTRAL
+    elif not f.industries:
+        # The profile names no industries: unknown, not a mismatch (it used to cost every job 0.35).
+        dom_score = NEUTRAL
+        notes.append("Your profile lists no industries; the domain component uses a neutral value.")
     elif set(domains) & f.industries:
         dom_score = 1.0
     else:

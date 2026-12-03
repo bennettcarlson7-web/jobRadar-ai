@@ -164,10 +164,15 @@ def _is_header_line(lines: list[str], i: int) -> bool:
     return False
 
 
+_CONTEXT_LINE = re.compile(r"^(company overview|about (the )?company|team overview|company description)\s*:", re.I)
+
+
 def _experiences(lines: list[str]) -> list[DraftExperience]:
     entries: list[DraftExperience] = []
     current: DraftExperience | None = None
     pending: list[str] = []
+    marked = False  # the current role's bullets use markers ("•", "-")
+    in_context = False  # inside an "about the employer" paragraph
     for i, line in enumerate(lines):
         m = _RANGE.search(line)
         is_bullet = bool(_BULLET.match(line))
@@ -187,11 +192,26 @@ def _experiences(lines: list[str]) -> list[DraftExperience]:
                                       end_date=end, is_current=is_current)
             entries.append(current)
             pending = []
+            marked = in_context = False
         elif not is_bullet and len(line) < 120 and _is_header_line(lines, i):
             pending.append(line)
         elif current is not None:
-            # Bullets without a marker (common in Word files) are any other line under a role.
-            current.bullets.append(_BULLET.sub("", line))
+            if _CONTEXT_LINE.match(line):
+                in_context = True  # a description of the employer, not something the candidate did
+                continue
+            if in_context and not is_bullet:
+                continue  # the rest of that paragraph
+            in_context = False
+            if is_bullet:
+                marked = True
+                current.bullets.append(_BULLET.sub("", line))
+            elif current.bullets and (line[:1].islower() or (marked and not current.bullets[-1].rstrip().endswith(
+                    (".", "!", "?", ":")))):
+                # A bullet that wrapped onto the next line (PDF text keeps the line break): join it back up.
+                current.bullets[-1] = f"{current.bullets[-1].rstrip()} {line.strip()}"
+            else:
+                # Bullets without a marker (common in Word files) are any other line under a role.
+                current.bullets.append(line)
         else:
             pending = [line] if len(line) < 120 else []
     for e in entries:
@@ -254,7 +274,7 @@ def structure_text(text: str) -> DraftProfile:
         for s, _ in find_skills(line):
             skills.setdefault(s, f"Skills section: {line[:160]}")
         for part in re.split(r"[,;|•·]", line):  # keep unknown skills the taxonomy doesn't know
-            part = re.sub(r"^[\w\s]{2,20}:\s*", "", part.strip()) if ":" in part else part.strip()
+            part = re.sub(r"^[\w\s&/+.-]{2,40}:\s*", "", part.strip()) if ":" in part else part.strip()
             if 1 < len(part) <= 30 and not re.search(r"\d{4}", part) and part.lower() not in {k.lower() for k in skills}:
                 n = normalize_skill(part)
                 skills.setdefault(n, f"Skills section: {line[:160]}")

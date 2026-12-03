@@ -85,3 +85,22 @@ def test_feed_hides_other_track_roles_unless_asked(client: TestClient) -> None:
     assert {i["title"]: i["role_track"] for i in every} == {"Senior Python Engineer": "ic",
                                                            "Director of Engineering": "management"}
     assert all(i["match"]["confidence_label"] == "low" for i in every)  # empty profile: low confidence
+
+
+def test_no_industries_on_the_profile_is_neutral_not_a_mismatch(db: Session, user: User) -> None:
+    from app.matching.facts import build_facts
+    from app.matching.scoring import NEUTRAL, compute_fit
+    from app.services.settings import get_setting
+
+    cand = make_candidate(db, user)
+    src = make_source(db)
+    ingest(db, src, [job("1", desc=RICH + "\nWe build payments infrastructure for banks.")], NOW)
+    process_pending(db, allow_llm=False)
+    p = db.scalar(select(JobPosting))
+    assert p is not None and p.requirements is not None and p.requirements.domains
+    weights = get_setting(db, "matching.weights")
+    facts = build_facts(cand)
+    facts.industries = set()
+    assert compute_fit(p, p.requirements, facts, weights).components["domain"] == NEUTRAL
+    facts.industries = {"healthcare"}
+    assert compute_fit(p, p.requirements, facts, weights).components["domain"] == 0.35

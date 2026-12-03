@@ -348,6 +348,7 @@ def fill_from_document(doc_id: int, c: OwnedCandidate, db: DB) -> dict[str, Any]
     d = _doc(db, c, doc_id)
     if d.review_status == "applied":
         raise HTTPException(409, "This CV was already added to the profile")
+    autofill.refresh_extraction(d)  # stored CVs were read by older versions of the reader
     result = autofill.fill_profile(db, c, d)
     db.commit()
     db.refresh(c)
