@@ -1,6 +1,6 @@
 # JobRadar AI: relevance and reliability plan
 
-Status: **implemented on local branch `improve/relevance-reliability`; not deployed.** Production changes
+Status: **implemented and staged on local branch `improve/relevance-reliability`; not pushed, not deployed.** Production changes
 (migration, environment variables, scheduler) wait for explicit approval; see "Deployment" below.
 
 ## 1. Audit: root causes
@@ -119,3 +119,77 @@ Further defects found in code review (fixed in this branch unless noted):
 - Approve the GitHub Actions schedule. It needs a repository secret `CRON_SECRET` set to the same value as Vercel's.
 - Provide an **Anthropic API key** and, for semantic embeddings, a **Voyage AI API key**. Until then the app runs in deterministic mode exactly as today.
 - Notification channel, if wanted: email (SMTP details), Telegram (bot token and chat ID) or Slack (webhook URL).
+
+## 8. Results
+
+### Tests
+
+| Suite | Result |
+|---|---|
+| Backend (`pytest`) | 196 passed (was 142) |
+| Lint and types | `ruff` and `mypy` clean |
+| Frontend unit tests (`vitest`) | 38 passed |
+| Frontend type check and build | pass |
+| Browser tests (`playwright`) | 6 passed; includes new tests for the legacy-CV fill and the review flow |
+
+### Staging run on a copy of production
+
+Production data was copied read-only into a local SQLite database at revision `f6002bd728b8` (production's revision). The migration and the new code were then run against the copy. Production was not modified.
+
+| Check | Before | After |
+|---|---|---|
+| Migration | at `f6002bd728b8` | upgraded to `b7c1e2d4a9f0` in under 3 s |
+| Ricky's profile | 0 skills, 0 roles, no master resume, readiness 20 % | 20 skills; 5 roles with correct titles, companies and dates; "Main resume"; readiness 95 % (only the optional alert channel missing) |
+| Re-scoring 1,002 jobs | 244 s | 4.8–7.8 s |
+| Ricky's open matches | 511 ineligible, 489 low, 2 consider | 1 review (73 % fit, high confidence), 52 consider; 246 management roles identified and kept out of priorities |
+| Watchlist | 28 sources, Cursor failing | 48 enabled sources, all collected in 85 s with no failures; Cursor switched off with its reason |
+| New boards | — | 693 remote-US jobs recorded as their first scan (baseline: no alert flood) and analysed in 131 s |
+
+The dashboard, Profile & CV, feed and job pages were checked in a browser against the staging copy, signed in as the real user, with no console errors.
+
+## 9. Environment variables
+
+All optional. Without them the app behaves exactly as today.
+
+| Variable | Where | Purpose |
+|---|---|---|
+| `JOBRADAR_LLM_PROVIDER=anthropic` | Vercel | Turns on Claude for requirement extraction, match commentary and tailoring. |
+| `ANTHROPIC_API_KEY` | Vercel | Anthropic API key. |
+| `JOBRADAR_ANTHROPIC_MODEL` | Vercel | Default `claude-sonnet-5-5`. |
+| `JOBRADAR_ANTHROPIC_BULK_MODEL` | Vercel | Default `claude-haiku-5-5`, used for per-job extraction. |
+| `JOBRADAR_EMBEDDING_PROVIDER=voyage` | Vercel | Turns on semantic embeddings. |
+| `VOYAGE_API_KEY` | Vercel | Voyage AI API key. |
+| `JOBRADAR_EMBEDDING_DIMENSIONS` | Vercel | Default 512. |
+| `JOBRADAR_EMBEDDING_FALLBACK` | Vercel | `hashing` (default) or `skip`. |
+| `JOBRADAR_URL` | GitHub repository **variable** | Enables the 15-minute schedule, e.g. `https://job-radar-ai-delta.vercel.app`. |
+| `CRON_SECRET` | GitHub repository **secret** | Same value as the existing `CRON_SECRET` in Vercel. |
+| SMTP / `TELEGRAM_BOT_TOKEN` / Slack webhook | Vercel | Optional alert channels, as before. |
+
+## 10. Deployment (after approval)
+
+1. **Back up:** take a Neon snapshot or branch of the production database.
+2. **Review the migration:** the SQL is in `docs/migration_b7c1e2d4a9f0.sql` (five `ADD COLUMN` statements in one transaction).
+3. **Apply it:** from `backend/`, with `DATABASE_URL_UNPOOLED` from `vercel env pull --environment=production`:
+
+   ```
+   JOBRADAR_DATABASE_URL=<unpooled url> .venv/Scripts/alembic upgrade head
+   ```
+
+   Then delete the pulled env file. The new columns are ignored by the code currently in production, so this step is safe on its own.
+4. **Deploy:** merge `improve/relevance-reliability` into `main` and push. Vercel builds and deploys `main`.
+   - **Do not push the branch on its own first.** Preview deployments share the production `DATABASE_URL`.
+5. **Optional keys:** set the AI and embedding variables in Vercel, then redeploy.
+6. **Schedule:** set the GitHub variable `JOBRADAR_URL` and the secret `CRON_SECRET`. Run "Poll employers" once by hand from the Actions tab and confirm it returns 200.
+7. **In the app:** open Profile & CV and click **Fill my profile from it**. Ricky's stored CV is re-read with the current reader.
+8. **After 48 hours:** check Vercel Usage (function CPU), the dashboard's average detection time (target under 30 minutes) and source problems.
+
+Rollback is in section 5.
+
+## 11. Known limitations
+
+- **Semantic matching is limited.** Experience relevance inside the fit score still uses local vectors even when Voyage is on. Semantic vectors drive profile-to-job similarity and the retrieval filter only. This is deliberate: it keeps scoring cost flat. It can be extended later.
+- **The CV reader is rule-based.** It handles common layouts, including the production CV, but unusual layouts may still need fixing by hand. Scanned image PDFs aren't readable.
+- **Some employers can't be monitored.** Employers without a public Greenhouse, Lever or Ashby board (Cursor, and others such as Sentry or HashiCorp under their obvious names) aren't covered. Supported alternatives are RSS feeds, or importing individual jobs.
+- **Detection latency has a floor.** GitHub may delay scheduled runs by a few minutes. Latency also can't beat a board's own publication delay, and quiet boards are still checked only every 60 minutes.
+- **Alert delivery is at least once.** A crash between sending and recording could resend one message. Claims and idempotency keys prevent duplicates otherwise.
+- **Few jobs reach the top labels for now.** Most stored jobs are baseline (already open when monitoring started), so they rank below genuinely new ones by design. Requirement extraction without an AI key is coarser, so generic skills (for example "Testing") can lift loosely related roles. Turning on Claude extraction is the main fix.
