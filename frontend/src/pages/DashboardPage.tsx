@@ -28,7 +28,9 @@ export function DashboardPage() {
   if (isLoading) return <Loading />;
   if (candidateId == null) return <LatestJobs />;
 
-  const failing = (health.data?.sources.by_status.failing ?? 0) + (health.data?.sources.by_status.degraded ?? 0);
+  // Same count as the warning below: failing, degraded and switched-off sources.
+  const failing = dash.data?.source_problems?.length
+    ?? (health.data?.sources.by_status.failing ?? 0) + (health.data?.sources.by_status.degraded ?? 0);
   const elig = dash.data?.eligibility;
   const eligTotal = elig ? elig.eligible + elig.needs_review + elig.ineligible : 0;
 
