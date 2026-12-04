@@ -24,3 +24,5 @@ frontend/playwright-report/
 .vercel
 .env*
 !.env.example
+
+*.tsbuildinfo
