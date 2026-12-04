@@ -190,6 +190,10 @@ Webhooks never trust payload content beyond "this mailbox changed": the sync rea
 
 The public base URL (`JOBRADAR_PUBLIC_BASE_URL`, e.g. `https://job-radar-ai-delta.vercel.app`) must be HTTPS.
 
+Only providers with credentials are offered to candidates. The production deployment is **Gmail-only**: the
+Microsoft variables are left unset, so no Outlook button appears. Setting them later enables Outlook without
+code changes.
+
 ### Google (Gmail)
 
 1. Google Cloud console → new project → enable **Gmail API**.

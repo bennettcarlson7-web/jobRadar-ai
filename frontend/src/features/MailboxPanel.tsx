@@ -77,10 +77,13 @@ export function MailboxPanel({ candidateId }: { candidateId: number }) {
       </ul>
       {q.data?.can_connect ? (
         <div className="flex flex-wrap gap-2">
-          {(["gmail", "outlook"] as const).map((p) => (
+          {/* Only providers set up on this server are offered (e.g. a Gmail-only deployment hides Outlook). */}
+          {s && !s.providers.gmail && !s.providers.outlook && (
+            <p className="text-xs text-slate-500">Mailbox connection is not set up on this server yet.</p>
+          )}
+          {(["gmail", "outlook"] as const).filter((p) => s?.providers[p]).map((p) => (
             <Button key={p} size="sm" variant={byProvider(p) ? "secondary" : "primary"} busy={busy === p}
-              disabled={!s?.encryption || !s?.providers[p]} onClick={() => connect(p)}
-              title={!s?.providers[p] ? `${p} sign-in is not configured on this server` : undefined}>
+              disabled={!s?.encryption} onClick={() => connect(p)}>
               {byProvider(p)?.status === "needs_reauth" ? `Reconnect ${p === "gmail" ? "Gmail" : "Outlook"}`
                 : byProvider(p) ? `Reconnect ${p === "gmail" ? "Gmail" : "Outlook"}` : `Connect ${p === "gmail" ? "Gmail" : "Outlook"}`}
             </Button>
