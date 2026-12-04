@@ -3,6 +3,7 @@ import { defineConfig, devices } from "@playwright/test";
 // Multi-person team flows: the real backend in password mode (separate port and database), serving the build.
 export default defineConfig({
   testDir: "tests/e2e-team",
+  testMatch: "team.spec.ts",
   timeout: 90_000,
   expect: { timeout: 15_000 },
   fullyParallel: false,

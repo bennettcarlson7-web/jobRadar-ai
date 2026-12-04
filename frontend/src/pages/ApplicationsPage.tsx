@@ -13,7 +13,7 @@ interface AppList {
   items: Application[];
 }
 
-const ACTIVE = ["discovered", "shortlisted", "resume_preparation", "ready_to_apply", "applied", "recruiter_screening", "technical_assessment", "interview", "offer"];
+const ACTIVE = ["draft", "ready_to_apply", "submitted", "confirmed", "recruiter_response", "screening_requested", "interview_scheduled", "technical_assessment", "technical_interview", "final_interview", "offer_received"];
 
 export function ApplicationsPage() {
   const { candidateId, isLoading } = useCandidate();
@@ -86,7 +86,7 @@ export function ApplicationsPage() {
 
 function AddExternal({ candidateId, onDone }: { candidateId: number; onDone: () => void }) {
   const qc = useQueryClient();
-  const [f, setF] = useState({ company_name: "", job_title: "", application_url: "", status: "applied" });
+  const [f, setF] = useState({ company_name: "", job_title: "", application_url: "", status: "draft" });
   const add = useMutation({
     mutationFn: () => api.post(`/candidates/${candidateId}/applications`, { ...f, application_url: f.application_url || null }),
     onSuccess: () => {

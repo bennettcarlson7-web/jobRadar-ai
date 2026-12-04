@@ -97,7 +97,7 @@ test("manager, bidder and reviewer work one application end to end", async ({ br
 
   // Manager sees it on the board with its history.
   await mgr.goto("/applications");
-  const applied = mgr.getByTestId("kanban").locator("div", { hasText: /^Applied \(1\)/ });
+  const applied = mgr.getByTestId("kanban").locator("div", { hasText: /^Submitted \(1\)/ });
   await expect(applied.first()).toBeVisible();
   await mgr.getByTestId("kanban").getByRole("button", { name: /Senior|Engineer|Developer/ }).first().click();
   await expect(mgr.getByText("CONF-42")).toBeVisible();

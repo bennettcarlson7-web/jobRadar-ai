@@ -6,7 +6,9 @@ import { formatDateTime, relativeTime } from "../services/format";
 import type { TeamApplication } from "../types/team";
 import { useTeam } from "../hooks/useTeam";
 import { useCandidate } from "../hooks/useCandidate";
-import { APPLICATION_LABELS, KANBAN, Modal, StatusBadge, SubmitDialog, Table } from "../components/teamUi";
+import { STATUS_LABELS, KANBAN, Modal, StatusBadge, Table, phaseOf } from "../components/teamUi";
+import { ApplicationTimeline } from "../features/ApplicationTimeline";
+import { useLive } from "../hooks/useLive";
 import { Badge, Button, Card, Empty, ErrorState, Field, InlineError, Input, Loading, PageHeader, Select, Textarea, cx } from "../components/ui";
 
 /** Applications for the whole team (managers, reviewers) or your own (bidders, candidates): Kanban or table. */
@@ -34,12 +36,13 @@ export function TeamApplicationsPage({ mine = false }: { mine?: boolean }) {
     setParams(next, { replace: true });
   };
   const canWork = team.role === "manager" || team.role === "bidder";
+  useLive({ invalidate: [["team-applications"]], intervalMs: 30000 });
 
   return (
     <div>
       <PageHeader
         title={mine ? "My applications" : "Applications"}
-        subtitle="Every status change is recorded with who made it. Applied requires a confirmed submission."
+        subtitle="Every status change is recorded with who made it. Submitted requires a confirmed submission; employer emails update the timeline."
         actions={
           <>
             <div className="inline-flex rounded-lg border border-slate-300 p-0.5 text-sm dark:border-slate-700" role="group" aria-label="View">
@@ -69,7 +72,7 @@ export function TeamApplicationsPage({ mine = false }: { mine?: boolean }) {
         {view === "table" && (
           <Select aria-label="Status filter" value={status} onChange={(e) => setStatus(e.target.value)}>
             <option value="">All statuses</option>
-            {Object.entries(APPLICATION_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            {Object.entries(STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </Select>
         )}
       </div>
@@ -78,7 +81,7 @@ export function TeamApplicationsPage({ mine = false }: { mine?: boolean }) {
       ) : view === "board" ? (
         <div className="flex gap-3 overflow-x-auto pb-2" data-testid="kanban">
           {KANBAN.map((col) => {
-            const cards = items.filter((a) => col.statuses.includes(a.status));
+            const cards = items.filter((a) => col.statuses.includes(phaseOf(a)));
             return (
               <div key={col.title} className="w-60 shrink-0 rounded-xl bg-slate-100 p-2 dark:bg-slate-900">
                 <h2 className="mb-2 px-1 text-xs font-semibold uppercase tracking-wide text-slate-500">{col.title} ({cards.length})</h2>
@@ -106,7 +109,7 @@ export function TeamApplicationsPage({ mine = false }: { mine?: boolean }) {
               <td className="px-3 py-2"><div className="font-medium">{a.job_title}</div><div className="text-xs text-slate-500">{a.company_name}{a.origin === "external" ? " · outside JobRadar" : ""}</div></td>
               <td className="px-3 py-2">{a.candidate_label}</td>
               <td className="px-3 py-2">{a.bidder ?? "—"}</td>
-              <td className="px-3 py-2"><StatusBadge status={a.status} /></td>
+              <td className="px-3 py-2"><StatusBadge status={phaseOf(a)} /></td>
               <td className="px-3 py-2">{a.match_snapshot?.fit_score == null ? "—" : Math.round(a.match_snapshot.fit_score)}</td>
               <td className="px-3 py-2">{a.quality_score == null ? "—" : Math.round(a.quality_score)}</td>
               <td className="whitespace-nowrap px-3 py-2 text-xs">{a.applied_at ? formatDateTime(a.applied_at) : "—"}</td>
@@ -124,61 +127,35 @@ export function TeamApplicationsPage({ mine = false }: { mine?: boolean }) {
   );
 }
 
-const NEXT: Record<string, string[]> = {
-  applied: ["recruiter_response", "screening", "rejected", "withdrawn"],
-  recruiter_response: ["screening", "technical_interview", "rejected", "withdrawn"],
-  screening: ["technical_interview", "final_interview", "rejected", "withdrawn"],
-  technical_interview: ["final_interview", "offer", "rejected", "withdrawn"],
-  final_interview: ["offer", "rejected", "withdrawn"],
-  offer: ["closed"],
-  preparing: ["withdrawn"],
-  ready_to_apply: ["withdrawn"],
-};
-
-function ApplicationDrawer({ id, items, onClose, canWork, onChanged }: {
+function ApplicationDrawer({ id, items, onClose, onChanged }: {
   id: number; items: TeamApplication[]; onClose: () => void; canWork: boolean; onChanged: () => void;
 }) {
-  const team = useTeam();
   const a = items.find((x) => x.id === id);
-  const [error, setError] = useState<unknown>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [interview, setInterview] = useState({ when: "", kind: "Technical interview" });
-  if (!a) return null;
-  const move = async (status: string) => {
-    setError(null);
-    try {
-      await api.post(`/work/applications/${a.id}/status`, { status });
-      onChanged();
-    } catch (e) {
-      setError(e);
-    }
-  };
   return (
     <div className="fixed inset-0 z-40 flex justify-end bg-black/30" onClick={onClose}>
-      <aside className="h-full w-full max-w-md overflow-y-auto bg-white p-4 shadow-xl dark:bg-slate-950" onClick={(e) => e.stopPropagation()}
+      <aside className="h-full w-full max-w-xl overflow-y-auto bg-white p-4 shadow-xl dark:bg-slate-950" onClick={(e) => e.stopPropagation()}
         aria-label="Application details">
         <div className="flex items-start justify-between gap-2">
           <div>
-            <h2 className="text-lg font-semibold">{a.job_title}</h2>
-            <p className="text-sm text-slate-500">{a.company_name} · {a.candidate_label}</p>
+            <h2 className="text-lg font-semibold">{a?.job_title ?? "Application"}</h2>
+            {a && <p className="text-sm text-slate-500">{a.company_name} · {a.candidate_label}</p>}
           </div>
           <button className="focus-ring rounded px-2 text-slate-500" onClick={onClose} aria-label="Close">✕</button>
         </div>
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          <StatusBadge status={a.status} />
-          {a.bidder && <Badge tone="blue">Bidder: {a.bidder}</Badge>}
-          {a.origin === "external" && <Badge>Outside JobRadar</Badge>}
-          {a.duplicate_attempts > 0 && <Badge tone="amber">{a.duplicate_attempts} duplicate attempt(s) blocked</Badge>}
-        </div>
-        {a.posting_id && <Link className="mt-2 inline-block text-sm text-brand-600 hover:underline" to={`/jobs/${a.posting_id}`}>Open job</Link>}
-        {a.submission && (
-          <Card className="mt-3" title="Submission">
-            <p className="text-sm">{a.submission.method.replace("_", " ")} · {formatDateTime(a.submission.submitted_at)}</p>
-            {a.submission.reference && <p className="text-xs text-slate-500">Reference: {a.submission.reference}</p>}
-            <p className="text-xs text-slate-500">Confirmed by {team.memberName(a.submission.confirmed_by)}</p>
-          </Card>
+        {a && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {a.origin === "external" && <Badge>Outside JobRadar</Badge>}
+            {a.duplicate_attempts > 0 && <Badge tone="amber">{a.duplicate_attempts} duplicate attempt(s) blocked</Badge>}
+            {a.submission?.reference && <Badge>Ref {a.submission.reference}</Badge>}
+            {a.submission && <Badge tone="green">Submitted via {a.submission.method === "employer_site" ? "employer site" : a.submission.method.replace("_", " ")}</Badge>}
+          </div>
         )}
-        {a.quality?.dimensions && (
+        {a?.submission && (
+          <p className="mt-1 text-xs text-slate-500">
+            {formatDateTime(a.submission.submitted_at)} · Confirmed by <ConfirmedBy id={a.submission.confirmed_by} />
+          </p>
+        )}
+        {a?.quality?.dimensions && (
           <Card className="mt-3" title={`Quality ${a.quality_score == null ? "" : Math.round(a.quality_score)}`}>
             <ul className="space-y-1 text-xs">
               {Object.entries(a.quality.dimensions).map(([k, d]) => (
@@ -188,53 +165,16 @@ function ApplicationDrawer({ id, items, onClose, canWork, onChanged }: {
             {a.quality.override && <p className="mt-1 text-xs text-amber-700">Manager override: {a.quality.override.reason}</p>}
           </Card>
         )}
-        {canWork && (
-          <div className="mt-3 flex flex-wrap gap-2">
-            {a.status === "ready_to_apply" && <Button variant="primary" onClick={() => setSubmitting(true)}>Record submission…</Button>}
-            {(NEXT[a.status] ?? []).map((s) => (
-              <Button key={s} size="sm" onClick={() => move(s)}>{APPLICATION_LABELS[s]}</Button>
-            ))}
-          </div>
-        )}
-        {canWork && a.submission && (
-          <Card className="mt-3" title="Schedule an interview">
-            <div className="grid grid-cols-2 gap-2">
-              <Input type="datetime-local" aria-label="Interview time" value={interview.when} onChange={(e) => setInterview({ ...interview, when: e.target.value })} />
-              <Select aria-label="Interview type" value={interview.kind} onChange={(e) => setInterview({ ...interview, kind: e.target.value })}>
-                <option>Recruiter screen</option><option>Technical interview</option><option>Final interview</option>
-              </Select>
-            </div>
-            <Button size="sm" className="mt-2" disabled={!interview.when} onClick={async () => {
-              setError(null);
-              try {
-                await api.post(`/applications/${a.id}/interviews`, { scheduled_at: new Date(interview.when).toISOString(), kind: interview.kind });
-                onChanged();
-              } catch (e) {
-                setError(e);
-              }
-            }}>Add interview</Button>
-          </Card>
-        )}
-        <InlineError error={error} />
-        <h3 className="mt-4 text-sm font-semibold">History</h3>
-        <ol className="mt-1 space-y-1 text-xs text-slate-600 dark:text-slate-400">
-          {a.events.map((e, i) => (
-            <li key={i}>
-              {formatDateTime(e.at)} · {e.from ? `${APPLICATION_LABELS[e.from] ?? e.from} → ` : ""}{APPLICATION_LABELS[e.to] ?? e.to}
-              {" · "}{team.memberName(e.actor_id) === "—" ? "system" : team.memberName(e.actor_id)}{e.note ? ` · ${e.note}` : ""}
-            </li>
-          ))}
-        </ol>
-        {a.interviews.length > 0 && (
-          <>
-            <h3 className="mt-4 text-sm font-semibold">Interviews</h3>
-            <ul className="mt-1 text-xs">{a.interviews.map((i) => <li key={i.id}>{formatDateTime(i.scheduled_at)} · {i.kind}</li>)}</ul>
-          </>
-        )}
-        {submitting && <SubmitDialog app={a} onClose={() => setSubmitting(false)} onDone={() => { setSubmitting(false); onChanged(); }} />}
+        <div className="mt-3"><ApplicationTimeline id={id} onChanged={onChanged} /></div>
+        {a?.posting_id && <Link className="mt-2 inline-block text-sm text-brand-600 hover:underline" to={`/jobs/${a.posting_id}`}>Open job</Link>}
       </aside>
     </div>
   );
+}
+
+function ConfirmedBy({ id }: { id: number | null }) {
+  const team = useTeam();
+  return <>{team.memberName(id)}</>;
 }
 
 function ExternalDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {

@@ -37,6 +37,23 @@ export function GuidePage() {
         </ul>
       </Card>
 
+      <Card title="Live application tracking">
+        <ul className="list-disc space-y-1.5 pl-5 text-sm text-slate-700 dark:text-slate-300">
+          <li>The <Go to="/tracking">Live tracker</Go> shows every submitted application, the latest employer activity,
+            upcoming interviews and pending assessments, and updates by itself while it is open.</li>
+          <li>Candidates connect the mailbox they apply from (Gmail or Outlook) in <Go to="/profile">Profile &amp; CV</Go>.
+            Access is read-only, only recruitment emails are read, and it can be disconnected at any time. Without a
+            connected mailbox, the team can add an email by hand on the candidate's tracking page.</li>
+          <li>Confirmations, interview invitations, assessments, offers and rejections update the right application's
+            status and timeline. When JobRadar is unsure, the email waits in the <Go to="/actions">Action center</Go>
+            for a person to decide instead of changing anything.</li>
+          <li>The Action center also lists what to do next (send availability, prepare for an interview, follow up)
+            with suggested reply drafts. Drafts are never sent automatically.</li>
+          <li>Statuses only move forward. A manager can correct a mistake from the application's timeline; the reason
+            is kept.</li>
+        </ul>
+      </Card>
+
       <Card title="Browse right away, no setup needed">
         <p className="text-sm text-slate-700 dark:text-slate-300">
           You don't need a profile or resume to see jobs. JobRadar starts with 28 well-known employers, such as

@@ -26,6 +26,9 @@ import { ReviewsPage } from "./pages/ReviewsPage";
 import { TeamMembersPage } from "./pages/TeamMembersPage";
 import { TeamCandidatesPage } from "./pages/TeamCandidatesPage";
 import { InterviewsPage, OperationsPage, PerformancePage } from "./pages/TeamMiscPages";
+import { TrackingPage } from "./pages/TrackingPage";
+import { CandidateTrackingPage } from "./pages/CandidateTrackingPage";
+import { ActionCenterPage } from "./pages/ActionCenterPage";
 
 export function App() {
   const me = useQuery({ queryKey: ["me"], queryFn: () => api.get<Me>("/auth/me"), retry: false });
@@ -68,6 +71,9 @@ function TeamRoutes() {
       <Route path="/jobs/:id" element={<JobDetailPage />} />
       <Route path="/candidates" element={role === "candidate" ? <Navigate to="/profile" replace /> : <TeamCandidatesPage />} />
       <Route path="/profile" element={<CandidatesPage />} />
+      <Route path="/candidates/:id/tracking" element={<CandidateTrackingPage />} />
+      <Route path="/tracking" element={<TrackingPage />} />
+      <Route path="/actions" element={<ActionCenterPage />} />
       <Route path="/workspace" element={<WorkspacePage />} />
       <Route path="/assignments" element={<AssignmentsPage />} />
       <Route path="/opportunities" element={<AssignmentsPage bidderView />} />

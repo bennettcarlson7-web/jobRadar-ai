@@ -409,8 +409,16 @@ export interface Application {
   notes: string | null;
   created_at: ISO;
   updated_at: ISO;
-  events: { from: string | null; to: string; at: ISO; note: string | null; actor_id?: number | null }[];
-  interviews: { id: number; scheduled_at: ISO; kind: string; notes: string | null }[];
+  events: { from: string | null; to: string; at: ISO; note: string | null; actor_id?: number | null;
+    occurred_at?: ISO; event_type?: string; source?: string; effect?: string }[];
+  interviews: { id: number; scheduled_at: ISO | null; kind: string; notes: string | null; stage?: string; status?: string }[];
+  draft_stage?: string | null;
+  phase?: string;
+  confirmed_at?: ISO | null;
+  last_activity_at?: ISO | null;
+  next_action?: string | null;
+  next_action_due_at?: ISO | null;
+  requisition_id?: string | null;
 }
 
 export interface Autofill {

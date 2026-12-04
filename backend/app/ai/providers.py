@@ -131,7 +131,7 @@ class OpenAICompatibleProvider:
                          payload.get("model", self.model))
 
 
-BULK_PURPOSES = {"job_extraction"}  # runs once per job: use the cheaper model
+BULK_PURPOSES = {"job_extraction", "email_classification"}  # high-volume calls: use the cheaper model
 
 
 def get_provider(purpose: str | None = None) -> Provider | None:

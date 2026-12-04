@@ -29,12 +29,13 @@ router = APIRouter(tags=["team"])
 Role = Literal["manager", "bidder", "reviewer", "candidate"]
 
 NAV = {
-    "manager": ["overview", "operations", "candidates", "opportunities", "assignments", "applications", "team",
-                "reviews", "interviews", "analytics", "watchlist", "notifications", "settings"],
-    "reviewer": ["reviews", "applications", "candidates", "interviews", "notifications"],
-    "bidder": ["workspace", "my-candidates", "my-opportunities", "my-applications", "my-performance",
+    "manager": ["overview", "tracker", "actions", "operations", "candidates", "opportunities", "assignments",
+                "applications", "team", "reviews", "interviews", "analytics", "watchlist", "notifications",
+                "settings"],
+    "reviewer": ["tracker", "actions", "reviews", "applications", "candidates", "interviews", "notifications"],
+    "bidder": ["workspace", "actions", "my-candidates", "my-opportunities", "my-applications", "my-performance",
                "notifications"],
-    "candidate": ["my-profile", "my-applications", "interviews", "notifications"],
+    "candidate": ["my-profile", "my-applications", "actions", "interviews", "notifications"],
 }
 
 

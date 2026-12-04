@@ -15,6 +15,8 @@ import { cx } from "./ui";
 const NAV = [
   // Manager
   { key: "overview", to: "/", label: "Overview", icon: "◎" },
+  { key: "tracker", to: "/tracking", label: "Live tracker", icon: "◉" },
+  { key: "actions", to: "/actions", label: "Action center", icon: "☑" },
   { key: "operations", to: "/operations", label: "Daily operations", icon: "☀" },
   { key: "candidates", to: "/candidates", label: "Candidates", icon: "☺" },
   { key: "opportunities", to: "/jobs", label: "Live opportunities", icon: "≋" },

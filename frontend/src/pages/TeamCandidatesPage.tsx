@@ -90,6 +90,7 @@ export function TeamCandidatesPage() {
               <td className="px-3 py-2 text-xs text-slate-500">{c.missing.join(", ") || "—"}</td>
               <td className="px-3 py-2 text-xs">{c.bidder_ids.map((id) => team.memberName(id)).join(", ") || "—"}</td>
               <td className="whitespace-nowrap px-3 py-2 text-right">
+                <Button size="sm" variant="ghost" onClick={() => nav(`/candidates/${c.id}/tracking`)}>Tracking</Button>
                 <Button size="sm" variant="ghost" onClick={() => { setCandidateId(c.id); nav("/profile"); }}>Open profile</Button>
                 {team.isManager && <Button size="sm" variant="ghost" onClick={() => setEditing(c)}>Access & consent</Button>}
               </td>

@@ -5,7 +5,7 @@ import { relativeTime } from "../services/format";
 import type { AssignmentDetail, TeamApplication, TeamMaterial } from "../types/team";
 import { useTeam } from "../hooks/useTeam";
 import { FitScore } from "../components/badges";
-import { DraftBadge, StatusBadge, SubmitDialog } from "../components/teamUi";
+import { DraftBadge, StatusBadge, SubmitDialog, phaseOf } from "../components/teamUi";
 import { Badge, Button, Card, Details, ErrorState, ExternalLink, InlineError, Loading, Notice } from "../components/ui";
 
 const KIND: Record<string, string> = {
@@ -55,7 +55,7 @@ export function AssignmentPanel({ id }: { id: number }) {
             </p>
             <div className="mt-2 flex flex-wrap gap-1.5">
               <StatusBadge status={a.status} kind="assignment" />
-              {app && <StatusBadge status={app.status} />}
+              {app && <StatusBadge status={phaseOf(app)} />}
               {a.bidder && <Badge>{a.bidder}</Badge>}
               <Badge tone="slate">
                 {a.published_at ? `Published ${relativeTime(a.published_at)}` : `First seen ${relativeTime(a.first_seen_at)}`}
@@ -262,7 +262,7 @@ function ApplicationControls({ app, canWork, onSubmit, onChange, materials }: {
   return (
     <Card title="Application" action={<span className="text-xs text-slate-500">#{app.id}</span>}>
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        <StatusBadge status={app.status} />
+        <StatusBadge status={phaseOf(app)} />
         {app.review_status === "required" && <Badge tone="amber">Review required</Badge>}
         {app.review_status === "changes_requested" && <Badge tone="red">Corrections requested</Badge>}
         {app.review_status === "approved" && <Badge tone="green">Review approved</Badge>}
@@ -274,14 +274,14 @@ function ApplicationControls({ app, canWork, onSubmit, onChange, materials }: {
       )}
       {canWork && (
         <div className="mt-3 flex flex-wrap gap-2">
-          {["preparing", "assigned", "shortlisted"].includes(app.status) && (
+          {app.status === "draft" && app.draft_stage !== "awaiting_review" && (
             <Button variant="primary" busy={busy} disabled={!hasResume} title={hasResume ? undefined : "Generate materials first"}
               onClick={() => status("ready_to_apply")}>
               Mark ready (or send for review)
             </Button>
           )}
           {app.status === "ready_to_apply" && <Button variant="primary" onClick={onSubmit}>Record submission…</Button>}
-          {app.status === "applied" && (
+          {["submitted", "confirmed"].includes(app.status) && (
             <>
               <Button size="sm" onClick={() => status("recruiter_response")}>Recruiter responded</Button>
               <Button size="sm" onClick={() => status("rejected")}>Rejected</Button>

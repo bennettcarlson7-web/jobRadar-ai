@@ -15,43 +15,57 @@ export const ASSIGNMENT_LABELS: Record<string, string> = {
   expired: "Expired",
 };
 
-export const APPLICATION_LABELS: Record<string, string> = {
-  discovered: "Discovered",
-  shortlisted: "Shortlisted",
-  assigned: "Assigned",
-  preparing: "Preparing",
-  awaiting_review: "Awaiting review",
+/** Overall status (14-state tracking model) plus the draft preparation stages shown while a draft. */
+export const STATUS_LABELS: Record<string, string> = {
+  draft: "Draft",
   ready_to_apply: "Ready to apply",
-  applied: "Applied",
+  submitted: "Submitted",
+  confirmed: "Confirmed",
   recruiter_response: "Recruiter response",
-  screening: "Screening",
+  screening_requested: "Screening requested",
+  interview_scheduled: "Interview scheduled",
+  technical_assessment: "Technical assessment",
   technical_interview: "Technical interview",
   final_interview: "Final interview",
-  offer: "Offer",
+  offer_received: "Offer received",
   rejected: "Rejected",
   withdrawn: "Withdrawn",
   closed: "Closed",
 };
 
-/** Kanban columns: each groups related lifecycle statuses. */
+export const APPLICATION_LABELS: Record<string, string> = {
+  shortlisted: "Shortlisted",
+  preparing: "Preparing",
+  awaiting_review: "Awaiting review",
+  ...STATUS_LABELS,
+};
+
+/** Where an application sits: the draft stage while a draft, otherwise its status. */
+export function phaseOf(a: { status: string; draft_stage?: string | null; phase?: string }): string {
+  return a.phase ?? (a.status === "draft" ? a.draft_stage ?? "shortlisted" : a.status);
+}
+
+/** Kanban columns group related phases. */
 export const KANBAN: { title: string; statuses: string[] }[] = [
-  { title: "Shortlisted", statuses: ["discovered", "shortlisted", "assigned"] },
-  { title: "Preparing", statuses: ["preparing"] },
+  { title: "Draft", statuses: ["draft", "shortlisted", "preparing"] },
   { title: "In review", statuses: ["awaiting_review"] },
   { title: "Ready", statuses: ["ready_to_apply"] },
-  { title: "Applied", statuses: ["applied"] },
-  { title: "Responses", statuses: ["recruiter_response", "screening"] },
-  { title: "Interviews", statuses: ["technical_interview", "final_interview"] },
-  { title: "Outcome", statuses: ["offer", "rejected", "withdrawn", "closed"] },
+  { title: "Submitted", statuses: ["submitted", "confirmed"] },
+  { title: "Responses", statuses: ["recruiter_response", "screening_requested"] },
+  { title: "Interviews", statuses: ["interview_scheduled", "technical_assessment", "technical_interview", "final_interview"] },
+  { title: "Outcome", statuses: ["offer_received", "rejected", "withdrawn", "closed"] },
 ];
+
+const GREEN = ["submitted", "confirmed", "completed", "offer_received", "recruiter_response", "screening_requested",
+  "interview_scheduled", "technical_assessment", "technical_interview", "final_interview"];
 
 export function StatusBadge({ status, kind = "application" }: { status: string; kind?: "application" | "assignment" }) {
   const labels = kind === "assignment" ? ASSIGNMENT_LABELS : APPLICATION_LABELS;
   const tone =
     status === "awaiting_review" ? "amber"
-    : ["applied", "completed", "offer", "recruiter_response", "screening", "technical_interview", "final_interview"].includes(status) ? "green"
+    : GREEN.includes(status) ? "green"
     : ["ready_to_apply"].includes(status) ? "teal"
-    : ["in_progress", "preparing", "claimed", "assigned"].includes(status) ? "blue"
+    : ["in_progress", "preparing", "claimed", "assigned", "draft", "shortlisted"].includes(status) ? "blue"
     : ["rejected", "expired", "withdrawn"].includes(status) ? "red"
     : "slate";
   return <Badge tone={tone}>{labels[status] ?? status}</Badge>;

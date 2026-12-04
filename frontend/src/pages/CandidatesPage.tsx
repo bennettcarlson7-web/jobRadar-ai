@@ -3,7 +3,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../services/api";
 import type { Candidate, Experience, WorkAuth } from "../types/api";
 import { useCandidate } from "../hooks/useCandidate";
-import { Badge, Button, Card, Details, ErrorState, Field, InlineError, Input, Loading, PageHeader, Select, Textarea } from "../components/ui";
+import { Badge, Button, Card, Details, ErrorState, Field, InlineError, Input, Loading, Notice, PageHeader, Select, Textarea } from "../components/ui";
+import { MailboxPanel } from "../features/MailboxPanel";
+import { useSearchParams } from "react-router";
 import { CvCard, CvUpload } from "../features/CvUpload";
 import { ReadinessCard } from "../features/Readiness";
 import { useRematch } from "../hooks/useRematch";
@@ -16,6 +18,21 @@ const AUTH_LABELS: Record<WorkAuth["status"], string> = {
   work_visa: "Work visa",
   needs_sponsorship: "Needs sponsorship",
 };
+
+/** Result of returning from the mailbox OAuth consent screen (?mailbox=connected|denied|expired|error). */
+function MailboxNotice() {
+  const [params] = useSearchParams();
+  const r = params.get("mailbox");
+  if (!r) return null;
+  const text: Record<string, string> = {
+    connected: "Mailbox connected. Recruitment emails will now update your applications.",
+    denied: "Mailbox access was not granted. Nothing was connected.",
+    expired: "The connection request expired. Please try again.",
+    forbidden: "Only the candidate can connect their own mailbox.",
+    error: "The mail provider did not complete the connection. Please try again.",
+  };
+  return <Notice tone={r === "connected" ? "blue" : "amber"}>{text[r] ?? "Mailbox connection finished."}</Notice>;
+}
 
 export function CandidatesPage() {
   const { candidateId, candidates, setCandidateId, isLoading } = useCandidate();
@@ -40,7 +57,11 @@ export function CandidatesPage() {
           </p>
         </Card>
       ) : candidateId != null ? (
-        <CandidateEditor id={candidateId} />
+        <>
+          <MailboxNotice />
+          <MailboxPanel candidateId={candidateId} />
+          <CandidateEditor id={candidateId} />
+        </>
       ) : null}
     </div>
   );
