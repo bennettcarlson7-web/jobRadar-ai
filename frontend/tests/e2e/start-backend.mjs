@@ -29,7 +29,9 @@ const env = {
 const mig = spawnSync(python, ["-m", "alembic", "upgrade", "head"], { cwd: backend, env, stdio: "inherit" });
 if (mig.status !== 0) process.exit(mig.status ?? 1);
 
-const server = spawn(python, ["-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", port], {
+// A long keep-alive: uvicorn's 5 s default races the test's API client reusing an idle
+// connection after a slow browser step, which shows up as a random ECONNRESET.
+const server = spawn(python, ["-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", port, "--timeout-keep-alive", "120"], {
   cwd: backend,
   env,
   stdio: "inherit",

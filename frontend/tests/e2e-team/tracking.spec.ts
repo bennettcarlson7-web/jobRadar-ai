@@ -5,6 +5,9 @@ const shots = process.env.SCREENSHOT_DIR || "test-results";
 const MANAGER = { email: "track-manager@example.com", password: "manager-password-1" };
 const BIDDER = { email: "track-bidder@example.com", password: "bidder-password-12" };
 
+// Click a main-menu entry (pages may also link to the same place in their own content).
+const menu = (page: Page, name: string) => page.getByRole("navigation", { name: "Main" }).getByRole("link", { name });
+
 async function signIn(browser: Browser, who: { email: string; password: string }): Promise<Page> {
   const page = await (await browser.newContext()).newPage();
   await page.goto("/");
@@ -32,7 +35,7 @@ test("live tracker: email events update the dashboard, timeline and action cente
   const appId = (await ext.json()).id as number;
 
   const mgr = await signIn(browser, MANAGER);
-  await mgr.getByRole("link", { name: "Live tracker" }).click();
+  await menu(mgr, "Live tracker").click();
   await expect(mgr.getByRole("heading", { level: 1, name: "Live application tracker" })).toBeVisible();
   await expect(mgr.getByTestId("trk-submitted_today")).toHaveText("1");
   await expect(mgr.getByTestId("tracked-row")).toHaveCount(1);
@@ -62,7 +65,7 @@ test("live tracker: email events update the dashboard, timeline and action cente
     from_address: "no-reply@lever.co", from_name: "Globex", subject: "Thank you for applying to Globex",
     body: "Thank you for applying to Globex. We have received your application for the Data Engineer position.",
   } });
-  await mgr.getByRole("link", { name: "Action center" }).click();
+  await menu(mgr, "Action center").click();
   const card = mgr.getByTestId("review-card").first();
   await expect(card).toContainText("external confirmation");
   const review = mgr.getByTestId("review-item").first();
@@ -89,7 +92,7 @@ test("live tracker: email events update the dashboard, timeline and action cente
 
   // The bidder sees the same application timeline and their action items.
   const bid = await signIn(browser, BIDDER);
-  await bid.getByRole("link", { name: "Action center" }).click();
+  await menu(bid, "Action center").click();
   await expect(bid.getByTestId("task").filter({ hasText: "Send availability" })).toBeVisible();
   expect((await bid.request.get(`/api/tracking/applications/${appId}`)).ok()).toBeTruthy();
 });
